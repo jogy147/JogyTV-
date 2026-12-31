@@ -1,0 +1,80 @@
+# JogyTV · 0.2.0
+
+Schlanker IPTV-Client für Google TV / Android TV. Eigenständiges, natives Layout ohne WebView im TV-Player. Video spielt direkt über eine einzige LibVLC-Instanz mit Hardwaredecoder. Keine mitgelieferten IPTV-Quellen, kein Konto, keine Werbung.
+
+## Download und Entwicklungsstand
+
+Aktuell: **0.2.0**. Der offizielle Quellcode und die Anleitung liegen in diesem Repository.
+
+- [Android-Builds und Testergebnisse](https://github.com/jogy147/JogyTV-/actions)
+- [Build- und Teststatus](BUILD-STATUS.md)
+- [Abhängigkeiten und Lizenzhinweise](THIRD_PARTY.md)
+
+Die bisher an Tester verteilten APKs sind separat mit derselben lokalen Testsignatur signiert. GitHub-CI-Builds verwenden eine eigene Debug-Signatur und können deshalb nicht ohne Weiteres über eine bestehende lokale Testinstallation installiert werden. Eine öffentliche APK-Release-Veröffentlichung mit geprüften Lizenz-/Quellpaketen und stabiler Update-Signatur ist noch offen.
+
+## APK per „Send Files to TV“ installieren
+
+1. **Send Files to TV** aus dem Play Store auf Android-Handy und Google-TV-Stick installieren.
+2. Die passende JogyTV-APK auf dem Handy herunterladen. Für den Chromecast HD zuerst die Variante `armeabi-v7a` probieren.
+3. Beide Geräte mit demselben WLAN verbinden. Die App auf dem Fernseher öffnen und **Receive** wählen.
+4. Auf dem Handy die App öffnen, **Send** wählen, die APK aus Downloads auswählen und den Fernseher als Ziel wählen.
+5. Über die empfangene Datei am Fernseher die Installation starten. Falls nötig, die Installation unbekannter Apps für die verwendete Datei-App erlauben. Falls Send Files to TV die APK nicht öffnen kann, einen Android-TV-Dateimanager verwenden und die Datei im Download-Ordner öffnen.
+6. Bei einer Version mit derselben Signatur einfach aktualisieren – nicht deinstallieren. Gespeicherte Quellen und Favoriten bleiben normalerweise erhalten. Danach JogyTV unter Apps starten und die Erlaubnis für unbekannte Apps bei Bedarf wieder entziehen.
+
+## Einrichtung
+
+1. APK für die passende Android-ABI installieren (`armeabi-v7a` oder `arm64-v8a`). Der Chromecast mit Google TV HD verwendet häufig eine 32-Bit-Android-Umgebung; die ABI lässt sich mit `adb shell getprop ro.product.cpu.abilist` prüfen.
+2. App auf dem Fernseher öffnen. **Einrichtung → Handy / PC im Heimnetz** auswählen.
+3. QR-Code mit der Handykamera scannen (oder die angezeigte Adresse im Browser eingeben). Beide Geräte müssen im gleichen vertrauenswürdigen Heimnetz sein.
+4. M3U-Link oder Xtream Codes (direkte API; Server inklusive `http://` bzw. `https://`, Benutzername, Passwort) eintragen und übernehmen.
+5. Alternativ direkt am Stick über die Fernbedienung eingeben.
+
+Der lokale Einrichtungsserver ist nur während des Dialogs aktiv, maximal zehn Minuten, mit zufälliger Zugangsadresse. HTTP ist unverschlüsselt; deshalb ausschließlich im vertrauenswürdigen Heimnetz verwenden. Zugangsdaten/Playlist werden im privaten App-Speicher gespeichert, nicht zusätzlich in die Cloud übertragen; sie sind dort nicht separat verschlüsselt. HTTP-IPTV-Quellen sind absichtlich erlaubt, HTTPS wird empfohlen. Die App verbindet sich nur mit eigener IPTV-Quelle und deren Streams. Nutze ausschließlich Streams, für die Du Zugangsrechte besitzt.
+
+## Bedienung
+
+- Gelbe Umrandung zeigt die gerade per Fernbedienung fokussierte Schaltfläche oder Listenzeile; der gewählte Bereich und die gewählte Gruppe haben dauerhaft grünen Hintergrund, fetten Text und einen Punkt. Die Zeile oben zeigt den aktuellen Bereich, den Original-Gruppennamen bzw. die Suche und die Eintragszahl.
+- Beim Laden der Senderliste erscheint oben ein animierter Ladebalken mit dem tatsächlichen Schritt (Verbindung, Download in KB, Auswertung bzw. Xtream-Bereich, Speichern). Nach Abschluss wird die Anzahl der Einträge oder ein Fehler angezeigt.
+
+- Breitere Gruppen- und Senderlisten, schmalere Vorschau. 24/7-Gruppen zeigen nach Möglichkeit nur den Namen hinter dem Präfix; bei Namenskollisionen bleibt die vollständige Bezeichnung sichtbar. Langes OK auf einer Gruppe zeigt ihren Originalnamen.
+- Live-TV: Beim Start eines Senders werden aktuelle und nächste Sendung mit Zeiten und Fortschritt angezeigt. **Programm** öffnet die vom Anbieter gelieferten weiteren Einträge. Xtream nutzt die Anbieter-EPG-API; M3U nutzt eine XMLTV-URL aus der Kopfzeile oder Einrichtung → EPG-Adresse (XMLTV), passend zur tvg-id.
+- Filme und Serien: eigene native Kartenliste mit Bild, Titel, Jahr/Laufzeit und Kurzbeschreibung, soweit der Anbieter sie liefert. Linke Kategorien-/Staffelspalte; OK spielt Film/Folge direkt im Vollbild oder öffnet eine Serie. Langes OK öffnet die vollständige Info und Favoriten. Zurück führt zur vorherigen Auswahl. Bilder und ergänzende Filminfos werden nur für sichtbare Karten einzeln geladen; Serienbeschreibungen aus der aktualisierten Liste, Episodendaten aus der Serien-API. Einmal Aktualisieren ergänzt vorhandene ältere Caches. Live-TV behält die bisherige Ansicht mit Vorschau und EPG.
+- Oben Live-TV, Filme oder Serien wählen. Links: Gruppen; in der Mitte: Einträge. OK startet die Vorschau.
+- Erneut OK auf demselben Sender oder Vollbild-Schaltfläche: Vollbild.
+- Live-TV im Vollbild: OK/Zurück öffnet Übersicht, Hoch/Runter wechselt Sender, Rechts öffnet Ton-Sync.
+- Filme und Serienfolgen im Vollbild: Links/Rechts springt 10 Sekunden zurück/vor, gedrückt halten beschleunigt (30 Sekunden pro Sprung nach mehreren Wiederholungen). Unten pausiert bzw. setzt fort, oben öffnet Ton-Sync. OK/Zurück öffnet Übersicht. Die Zeitleiste zeigt Position und Dauer, sofern vom Stream geliefert. Spulen setzt einen seekbaren Stream voraus.
+- Einrichtung → Gespeicherte Zugangsdaten anzeigen: gespeicherte Quelle, Xtream-Server/Benutzername sofern erkennbar, Passwort und vollständiger Link erst auf Wunsch. Der Dialog ist gegen Bildschirmaufnahmen geschützt.
+- Favorit-Schaltfläche oder langes OK auf einem Listeneintrag: Favorit wechseln.
+- Suche oben: Live-TV, Filme oder Serien auswählen, Titel eingeben, mit Suchen oder Tastatur-Suchtaste bestätigen. Die Suche umfasst alle Gruppen im gewählten Bereich.
+- Einrichtung → Gruppenreihenfolge: DE zuerst (Standard), AT, CH, eigene Kennung oder alphabetisch. Alle Gruppen bleiben sichtbar.
+- Ton-Sync in der Vorschau oder Rechts/Menütaste im Vollbild: in 100-ms-Schritten Ton früher/später setzen; pro Stream gespeichert. 0 ms setzt zurück.
+- Einrichtung → Netzwerkpuffer: 900/1500/2500/4000 ms; Standard 1500 ms. Gilt beim nächsten Streamstart.
+- Aktualisieren lädt den zuletzt eingegebenen Link erneut, auch nach einem fehlgeschlagenen Import. Bei einem Fehler bleibt die bisherige Liste erhalten. Bei einem Neustart ohne gültigen Cache wird der gespeicherte Link automatisch erneut geladen. Unter Einrichtung → Letzter Importstatus steht die letzte Diagnose.
+
+## Build
+
+Android Studio oder JDK 17/21, Android SDK 35, Gradle 8.9, Internetzugang zu Google Maven und Maven Central. `./gradlew :app:assembleDebug :app:testDebugUnitTest` baut und prüft das Projekt. APKs liegen in `app/build/outputs/apk/debug/`.
+
+Für ADB-Installation zunächst Entwickleroptionen und Wireless Debugging des Sticks aktivieren, dann entsprechend den am Stick gezeigten Pairing-/Verbindungsadressen `adb pair HOST:PORT` und `adb connect HOST:PORT`. `adb install -r app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk` (ABI ggf. ändern).
+
+## Umfang / Grenzen
+
+0.2.0: Bildkarten für Filme, Serien und Folgen, bedarfsweises Laden sichtbarer Inhalte, vollständige Info und direkter Vollbildstart.
+
+0.1.9: Lesbare Episodentitel, breitere Folgenliste, mehrzeiliger Titel und vollständige Folgeninfo.
+
+0.1.8: Senderbezogenes EPG (Xtream / XMLTV), bedarfsgeladene Episodenbilder und Staffel-/Folgenübersicht mit Direktstart im Vollbild.
+
+0.1.7: Dauerhafte Aktivmarkierung für Bereich und Gruppe, zusätzliche Ortszeile über dem Katalog.
+
+0.1.6: Vor-/Zurückspulen für VOD, Zeit-/Fortschrittsanzeige, Pause/Fortsetzen sowie Einsicht in lokal gespeicherte Zugangsdaten.
+
+0.1.5: Gelber D-Pad-Fokusrahmen (3 dp), Ladeanzeige für Cache und Playlist-Import mit Abschlussmeldung.
+
+0.1.4: Optimierte Spaltenbreiten (32/33/35 %), zweizeilige Gruppen, gekürzte 24/7-Gruppennamen ohne Änderung der Gruppenzuordnung.
+
+0.1.3: Bereichsübergreifender Suchdialog mit auswählbarem Bereich, Suche über alle Kategorien des Bereichs, DE-Gruppen zuerst (konfigurierbar), Ton-Synchronisation pro Stream und einstellbarer Netzwerkpuffer. Authentifizierter Xtream-API-Import über player_api.php mit getrennten Katalogen für Live-TV, Filme und Serien, Serienfolgen werden erst beim Auswählen abgerufen. Der bereits gespeicherte Xtream-artige M3U-Link wird nach einem HTTP-884-Fehler als Xtream-Zugang erkannt; alternativ in Einrichtung → Gespeicherten Link als Xtream-API laden. Ein Anbieter muss diesen API-Zugang unterstützen und das Konto freigeben. M3U-Import inklusive gzip und HTTP-Weiterleitungen, getrennte Bereiche Live-TV, Filme und Serien mit Gruppen, Favoriten, Suche, Vorschau/Vollbild, Wiederverbindungsversuche und lokalem QR-Webformular. Die Zuordnung erfolgt nach URL-Pfad, Playlist-Metadaten und Gruppen; bei uneindeutigen Anbieterdaten kann eine Zuordnung abweichen. Bei Xtream öffnet eine Serie die nach Staffel sortierten Folgen. Bei reinem M3U sind Episoden weiterhin Listeneinträge. Kein Auto-Start des letzten Senders, keine Nextcloud-Synchronisierung. Startzeit, Umschaltzeit und tatsächliche Geräteleistung müssen auf echter Hardware gemessen werden. Kein DRM-Client. Die Debug-APKs sind zum Testen, nicht als langfristig signierte Releases.
+
+## Lizenz
+
+JogyTV-Quellcode: GPL-3.0-or-later. Separat eingebundene LibVLC (VideoLAN) und ZXing unter ihren jeweiligen Lizenzen; siehe `THIRD_PARTY.md`. Bei öffentlicher APK-Verteilung müssen die Lizenz- und Quellcodepflichten der Abhängigkeiten erfüllt und die benötigten korrespondierenden Quellen bereitgestellt werden.
