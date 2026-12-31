@@ -1,0 +1,14 @@
+.gradle/
+**/build/
+local.properties
+*.iml
+.idea/
+
+/build/
+
+# Private signing keys, local test binaries and configuration
+*.p12
+*.jks
+*.keystore
+*.apk
+.env
