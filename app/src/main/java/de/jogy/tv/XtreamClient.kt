@@ -38,7 +38,7 @@ internal object XtreamClient {
         repeat(5) {
             val conn=target.openConnection() as HttpURLConnection
             conn.connectTimeout=if(short)5000 else 20_000;conn.readTimeout=if(short)8000 else 60_000;conn.instanceFollowRedirects=false
-            conn.setRequestProperty("User-Agent","JogyTV/0.2.1 (Android; LibVLC)");conn.setRequestProperty("Accept","application/json");conn.setRequestProperty("Accept-Encoding","gzip")
+            conn.setRequestProperty("User-Agent","JogyTV/0.3.0 (Android; LibVLC)");conn.setRequestProperty("Accept","application/json");conn.setRequestProperty("Accept-Encoding","gzip")
             try {
                 val code=conn.responseCode
                 if(code in listOf(301,302,303,307,308)) {

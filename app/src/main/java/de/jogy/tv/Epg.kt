@@ -40,27 +40,29 @@ internal object Epg {
     fun time(ms:Long)=SimpleDateFormat("HH:mm",Locale.GERMANY).format(Date(ms))
     fun range(p:Programme)="${time(p.start)}–${time(p.end)}"
     fun progress(p:Programme,now:Long)=if(p.end<=p.start)0 else (((now-p.start).toDouble()/(p.end-p.start))*1000).toInt().coerceIn(0,1000)
-    fun parseXml(input:InputStream,channelId:String,now:Long=System.currentTimeMillis()):List<Programme> {
-        val result=ArrayList<Programme>()
+    fun parseXml(input:InputStream,channelId:String,now:Long=System.currentTimeMillis()):List<Programme> =
+        parseXmlPage(input,setOf(channelId),now)[channelId].orEmpty()
+    fun parseXmlPage(input:InputStream,channelIds:Set<String>,now:Long=System.currentTimeMillis()):Map<String,List<Programme>> {
+        val result=channelIds.associateWith{ArrayList<Programme>()}
         val factory=SAXParserFactory.newInstance().apply{isNamespaceAware=false;isValidating=false}
         val reader=factory.newSAXParser().xmlReader
         for(feature in listOf("http://xml.org/sax/features/external-general-entities","http://xml.org/sax/features/external-parameter-entities","http://apache.org/xml/features/nonvalidating/load-external-dtd"))try{reader.setFeature(feature,false)}catch(_:Exception){}
         reader.entityResolver=org.xml.sax.EntityResolver{_,_->InputSource(StringReader(""))}
         reader.contentHandler=object:DefaultHandler(){
-            var wanted=false;var start=0L;var end=0L;var title="";var desc="";var field="";val buffer=StringBuilder()
+            var wanted=false;var channel="";var start=0L;var end=0L;var title="";var desc="";var field="";val buffer=StringBuilder()
             override fun startElement(uri:String?,local:String?,q:String?,a:Attributes){
                 when(q){
-                    "programme"->{start=xmlTime(a.getValue("start").orEmpty())?:0;end=xmlTime(a.getValue("stop").orEmpty())?:0;wanted=a.getValue("channel")==channelId&&end>now-3600000&&start<now+48*3600000&&end>start;title="";desc=""}
+                    "programme"->{channel=a.getValue("channel").orEmpty();wanted=channel in channelIds;if(wanted){start=xmlTime(a.getValue("start").orEmpty())?:0;end=xmlTime(a.getValue("stop").orEmpty())?:0;wanted=end>now-3600000&&start<now+48*3600000&&end>start};title="";desc=""}
                     "title","desc"->if(wanted){field=q.orEmpty();buffer.setLength(0)}
                 }
             }
             override fun characters(ch:CharArray,start:Int,length:Int){if(wanted&&field.isNotEmpty()&&buffer.length<4000)buffer.append(ch,start,minOf(length,4000-buffer.length))}
             override fun endElement(uri:String?,local:String?,q:String?){
                 if(wanted&&q==field){if(q=="title"&&title.isBlank())title=buffer.toString().trim();if(q=="desc"&&desc.isBlank())desc=buffer.toString().trim();field=""}
-                if(q=="programme"){if(wanted&&title.isNotBlank()&&result.size<1000)result.add(Programme(title,start,end,desc));wanted=false;field=""}
+                if(q=="programme"){if(wanted&&title.isNotBlank()){val items=result[channel];if(items!=null&&items.size<1000)items.add(Programme(title,start,end,desc))};wanted=false;field=""}
             }
         }
-        reader.parse(InputSource(input));return result.sortedBy{it.start}
+        reader.parse(InputSource(input));return result.mapValues{(_,list)->list.sortedBy{it.start}}
     }
     // Download once to disk; XML is streamed for the selected channel, not kept in RAM.
     fun download(url:String,file:File,maxBytes:Long=96L*1024*1024,short:Boolean=false){

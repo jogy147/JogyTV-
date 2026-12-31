@@ -24,7 +24,7 @@ ax androidx.versionedparcelable versionedparcelable 1.0.0 aar
 cp -r vlc/res/* res/; cp -r "$ROOT/app/src/main/res/"* res/
 sed 's#<manifest xmlns:#<manifest package="de.jogy.tv" xmlns:#;s#<application #<application android:debuggable="true" android:extractNativeLibs="true" #' "$ROOT/app/src/main/AndroidManifest.xml" > AndroidManifest.xml
 "$BT/aapt2" compile --dir res -o compiled.zip
-"$BT/aapt2" link -I "$PLATFORM" --manifest AndroidManifest.xml --min-sdk-version 23 --target-sdk-version 35 --version-code 12 --version-name 0.2.1 --java r --extra-packages org.videolan -o base.apk compiled.zip
+"$BT/aapt2" link -I "$PLATFORM" --manifest AndroidManifest.xml --min-sdk-version 23 --target-sdk-version 35 --version-code 13 --version-name 0.3.0 --java r --extra-packages org.videolan -o base.apk compiled.zip
 python3 - <<'PY'
 import re
 s=open('r/org/videolan/R.java').read(); result=['package org.videolan','object R {']
@@ -47,6 +47,6 @@ for abi in armeabi-v7a arm64-v8a; do
  mkdir -p "package-$abi/assets/licenses"; cp "$ROOT/THIRD_PARTY.md" "$ROOT/LICENSE" "package-$abi/assets/licenses/"; for license in LGPL-2.1 Apache-2.0; do [ ! -f "/usr/share/common-licenses/$license" ] || cp "/usr/share/common-licenses/$license" "package-$abi/assets/licenses/"; done
  (cd "package-$abi" && zip -qr app.apk classes.dex lib assets)
  "$BT/zipalign" -f 4 "package-$abi/app.apk" "package-$abi/aligned.apk"
- "$BT/apksigner" sign --ks "$KEY" --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out "$OUT/JogyTV-0.2.1-$abi.apk" "package-$abi/aligned.apk"
- "$BT/apksigner" verify --verbose "$OUT/JogyTV-0.2.1-$abi.apk"
+ "$BT/apksigner" sign --ks "$KEY" --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out "$OUT/JogyTV-0.3.0-$abi.apk" "package-$abi/aligned.apk"
+ "$BT/apksigner" verify --verbose "$OUT/JogyTV-0.3.0-$abi.apk"
 done

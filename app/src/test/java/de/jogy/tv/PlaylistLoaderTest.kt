@@ -1,6 +1,5 @@
 package de.jogy.tv
 
-import com.sun.net.httpserver.HttpServer
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -31,7 +30,7 @@ stream.m3u8
         assertEquals("https://example.test/playlist/stream.m3u8",parsed.channels[4].url)
     }
     @Test fun gzipRedirectAndSavedCache(){
-        val server=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+        val server=TestHttpServer.create(InetSocketAddress("127.0.0.1",0),0)
         server.createContext("/start") { x -> x.responseHeaders.add("Location","/list"); x.sendResponseHeaders(302,-1); x.close() }
         val payload=ByteArrayOutputStream().also{ GZIPOutputStream(it).use{gz->gz.write(sample.toByteArray())} }.toByteArray()
         server.createContext("/list") { x -> x.responseHeaders.add("Content-Encoding","gzip");x.sendResponseHeaders(200,payload.size.toLong());x.responseBody.use{it.write(payload)} }
@@ -41,7 +40,7 @@ stream.m3u8
     }
     @Test fun progressReportsReceivedBytesThenParsing(){
         val payload=sample.toByteArray()
-        val server=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+        val server=TestHttpServer.create(InetSocketAddress("127.0.0.1",0),0)
         server.createContext("/list"){x->x.sendResponseHeaders(200,payload.size.toLong());x.responseBody.use{it.write(payload)}}
         server.start();val file=File.createTempFile("jogytv", ".m3u")
         try{
@@ -51,7 +50,7 @@ stream.m3u8
         }finally{server.stop(0);file.delete()}
     }
     @Test fun reportsHttp403AndHtml(){
-        val server=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+        val server=TestHttpServer.create(InetSocketAddress("127.0.0.1",0),0)
         server.createContext("/denied") { x->x.sendResponseHeaders(403,-1);x.close() }
         server.createContext("/html") { x->val b="<html>login</html>".toByteArray();x.sendResponseHeaders(200,b.size.toLong());x.responseBody.use{it.write(b)} }
         server.start();val file=File.createTempFile("jogytv", ".m3u")

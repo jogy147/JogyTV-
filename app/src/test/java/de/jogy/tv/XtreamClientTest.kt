@@ -1,6 +1,5 @@
 package de.jogy.tv
 
-import com.sun.net.httpserver.HttpServer
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -10,7 +9,7 @@ import java.net.URLDecoder
 class XtreamClientTest {
     @Test fun decodeCredentials(){val a=XtreamAccount.fromLink("https://example.test:8080/portal/get.php?username=a%26b&password=p%2Bq&output=m3u8")!!;assertEquals("https://example.test:8080/portal",a.base);assertEquals("a&b",a.user);assertEquals("p+q",a.password);assertTrue(a.api().contains("username=a%26b&password=p%2Bq"));assertTrue(a.stream("live","2",a.output).endsWith("/live/a%26b/p%2Bq/2.m3u8"));assertNull(XtreamAccount.fromLink("https://example.test/list.m3u"))}
     @Test fun authenticatedCatalogAndEpisodes(){
-      val server=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+      val server=TestHttpServer.create(InetSocketAddress("127.0.0.1",0),0)
       server.createContext("/get.php"){x->x.sendResponseHeaders(884,-1);x.close()}
       var infoCalls=0
       server.createContext("/player_api.php"){x->

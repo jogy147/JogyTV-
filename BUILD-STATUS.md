@@ -1,4 +1,4 @@
-# Build- und Teststatus 0.2.1
+# Build- und Teststatus 0.3.0
 
 - Intro-Prompt im Vollbild: optional gültige Anbieter-Zeitmarken, ansonsten einstellbarer manueller Sprung.
 - Nächste Xtream-Serienfolge mit einstellbarem 10-s-Countdown (Standard), OK sofort, Zurück abbrechen, Staffelwechsel; bei unklarer Dauer oder vorzeitigem Ende nur manuell. Einstellungen lokal gespeichert.
@@ -96,3 +96,14 @@
 - 32 lokale JUnit-Tests bestanden. Neue Tests für Intro-Zeitmarken, begrenzten manuellen Sprung, Folgenreihenfolge und Countdown; Xtream-Test prüft numerische Folgen-/Staffeldaten und Intro-Metadaten.
 - Der vorherige GitHub-Gradle-Build scheiterte am redundanten `ndk.abiFilters` neben ABI-Splits; diese redundante Konfiguration wurde entfernt.
 - Fernbedienung, echtes LibVLC-Spulen, tatsächlicher Streamabschluss und Countdown am HD-Stick noch nicht praktisch geprüft.
+
+
+## Validierung 0.3.0
+
+- Native Oberfläche, eine LibVLC-Instanz; keine neue Laufzeitabhängigkeit.
+- Tests: Verlauf/Rangfolge/Fortsetzen/Gesehen/keine Stream-URLs im Verlauf, Gruppenreihenfolge und Filter, XMLTV-Mehrsenderseite sowie vorherige Parser-/EPG-/Intrologik.
+- Keine TV-Hardware im Build-System angeschlossen: reale D-Pad-Bedienung, EPG-Anbieterabdeckung, Tonspuren, Spulen und Bildformat müssen auf dem Chromecast HD im Alltag überprüft werden.
+- Private Test-APKs werden mit derselben lokalen Signatur wie 0.2.1 gebaut. Schlüssel bleibt außerhalb des Repositorys. Öffentliche Release-APK weiterhin nicht veröffentlicht.
+- GitHub CI 0.2.1: Android-Testcompiler konnte JDK-spezifisches `com.sun.net.httpserver` nicht auflösen. Für 0.3.0 verwenden die vorhandenen HTTP-Integrationstests einen kleinen Loopback-Testserver auf Basis von `ServerSocket` (nur Testcode).
+- 38 lokale JUnit-Tests erfolgreich, einschließlich des neuen HTTP-Testservers.
+- Beide APKs mit SDK 35 gebaut, Signatur geprüft und identisch zur jeweiligen 0.2.1-APK; Paket-ID de.jogy.tv, versionCode 13, versionName 0.3.0; jeweils genau eine ABI.

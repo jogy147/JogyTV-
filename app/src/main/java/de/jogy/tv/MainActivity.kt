@@ -38,7 +38,15 @@ class MainActivity : Activity() {
     private val focusYellow = Color.rgb(255,221,64)
     private val activeFill = Color.rgb(20,83,73)
     private val ui = Handler(Looper.getMainLooper()); private val worker = Executors.newSingleThreadExecutor()
-    private val prefs by lazy { getSharedPreferences("jogytv", MODE_PRIVATE) }
+    private val profileIndex by lazy { getSharedPreferences("jogytv_profiles", MODE_PRIVATE) }
+    private val profileId by lazy { profileIndex.getString("active","default").orEmpty().takeIf{it.matches(Regex("[a-z0-9-]{1,48}"))}?:"default" }
+    private val prefs by lazy { getSharedPreferences(if(profileId=="default")"jogytv" else "jogytv_source_"+profileId, MODE_PRIVATE) }
+    private val profileFiles by lazy { if(profileId=="default")filesDir else File(filesDir,"sources/"+profileId).apply{mkdirs()} }
+    private val profileCache by lazy { if(profileId=="default")cacheDir else File(cacheDir,"sources/"+profileId).apply{mkdirs()} }
+    private fun profileName(id:String)=profileIndex.getString("name_"+id,if(id=="default")"Standard" else "IPTV").orEmpty()
+    private var autoRefreshHours=24
+    private fun hiddenGroups(kind:MediaKind=section)=prefs.getStringSet("hidden_"+kind.name,emptySet()).orEmpty()
+    private fun pinnedGroups(kind:MediaKind=section):List<String> = try{com.google.gson.Gson().fromJson(prefs.getString("pinned_"+kind.name,"[]"),Array<String>::class.java)?.toList().orEmpty()}catch(_:Exception){emptyList()}
     private lateinit var root: LinearLayout; private lateinit var bar: LinearLayout; private lateinit var body: LinearLayout
     private lateinit var sectionBar: LinearLayout; private lateinit var listHeading: TextView
     private lateinit var importBanner: LinearLayout; private lateinit var importText: TextView; private lateinit var importProgress: ProgressBar
@@ -65,12 +73,24 @@ class MainActivity : Activity() {
     private val seriesTicker=object:Runnable{
         override fun run(){if(active&&full&&isSeriesEpisode()){val generation=playbackGeneration;updateSeriesAction();if(generation==playbackGeneration&&(!userStop||nextEpisode!=null))ui.postDelayed(this,500L)}}
     }
+    private lateinit var guideButton:Button;@Volatile private var guideToken=0
     private lateinit var setup: Button; private lateinit var groupAdapter: RowAdapter; private lateinit var channelAdapter: RowAdapter; private lateinit var cardAdapter: CardAdapter
     private var all = emptyList<Channel>(); private var shown = emptyList<Channel>(); private var groupNames = listOf("Alle Sender")
     private var groupIndex = 0; private var current: Channel? = null; private var full = false; private var active = false; @Volatile private var loading = false
     private var lib: LibVLC? = null; private var player: MediaPlayer? = null; private var server: SetupServer? = null
     private var attempts = 0; private var retry: Runnable? = null; private var search = ""; private var userStop = false
     private val favorites = linkedSetOf<String>()
+    private val history by lazy { WatchHistory(prefs.getString("watchHistory","").orEmpty()) }
+    private var resumePending:Long?=null
+    private var resumeUntil=0L
+    private var lastVodPosition=0L;private var lastVodDuration=0L
+    private var lastHistoryWrite=0L
+    private var aspectChoice=0
+    private val historyTicker=object:Runnable{
+        override fun run(){if(active&&isVod()&&!userStop){sampleHistory();ui.postDelayed(this,1000L)}}
+    }
+    private val continueGroup="▶ Weiterschauen"
+    private val recentGroup="Zuletzt gesehen"
     private val epgWorker=Executors.newSingleThreadExecutor();private val artWorker=Executors.newSingleThreadExecutor();private val cardInfoWorker=Executors.newSingleThreadExecutor()
     private lateinit var epgPanel:LinearLayout;private lateinit var epgText:TextView;private lateinit var epgProgress:ProgressBar
     private var episodeSeries:Channel?=null;private var episodes=emptyList<Channel>()
@@ -88,6 +108,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); immersive()
         preferredGroup=prefs.getString("preferredGroup","DE") ?: "DE"; cacheMs=prefs.getInt("cacheMs",1500); favorites.addAll(prefs.getStringSet("favorites", emptySet()).orEmpty()); lastImport=prefs.getString("lastImport",lastImport) ?: lastImport
+        aspectChoice=prefs.getInt("aspectChoice",0).coerceIn(0,3);autoRefreshHours=prefs.getInt("autoRefreshHours",24).takeIf{it in listOf(0,12,24,48)}?:24
         introSkipSeconds=EpisodePlayback.skipSetting(prefs.getInt("introSkipSeconds",60));autoplayNext=prefs.getBoolean("autoplayNext",true);nextCountdownSeconds=EpisodePlayback.countdownSetting(prefs.getInt("nextCountdownSeconds",10))
         buildUI(); loadCached()
     }
@@ -157,8 +178,8 @@ class MainActivity : Activity() {
     private fun buildUI() {
         root = box().apply { setBackgroundColor(bg); setPadding(dp(30),dp(16),dp(30),dp(16)) }; setContentView(root)
         bar = box(true).apply { gravity = Gravity.CENTER_VERTICAL }; root.addView(bar, LinearLayout.LayoutParams(-1,dp(54)))
-        val logo = text("JogyTV",24f,mint).apply { setTypeface(null,Typeface.BOLD) }; bar.addView(logo, LinearLayout.LayoutParams(0,-1,1f))
-        bar.addView(button("Suche") { searchDialog() }); bar.addView(button("Aktualisieren") { refresh() }); setup = button("Einrichtung") { setupDialog() }; bar.addView(setup)
+        val logo = text(if(profileId=="default")"JogyTV" else "JogyTV · "+profileName(profileId),24f,mint).apply { setTypeface(null,Typeface.BOLD);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END }; bar.addView(logo, LinearLayout.LayoutParams(0,-1,1f))
+        guideButton=button("TV-Guide"){guideDialog()};bar.addView(guideButton);bar.addView(button("Suche") { searchDialog() }); bar.addView(button("Aktualisieren") { refresh() }); setup = button("Einrichtung") { setupDialog() }; bar.addView(setup)
         importBanner=box(true).apply{gravity=Gravity.CENTER_VERTICAL;setBackgroundColor(panel);setPadding(dp(12),0,dp(12),0);visibility=View.GONE;isFocusable=false}
         importProgress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{isIndeterminate=true;indeterminateTintList=ColorStateList.valueOf(focusYellow);isFocusable=false}
         importBanner.addView(importProgress,LinearLayout.LayoutParams(dp(110),dp(12)).apply{rightMargin=dp(12)})
@@ -214,10 +235,12 @@ class MainActivity : Activity() {
         previewButton("Ton-Sync"){audioSyncDialog()}
         help=text("OK: Auswahl / Vollbild · Zurück: Übersicht",12f,muted); root.addView(help,LinearLayout.LayoutParams(-1,dp(28)))
         groups.setOnItemClickListener { _,_,p,_ -> groupIndex=p; search="";activeSearch=false;refreshGroupLabels();showGroup();focusResults() }
-        groups.setOnItemLongClickListener { _,_,p,_ -> groupNames.getOrNull(p)?.let{TvDialogBuilder().setTitle("Gruppenname").setMessage(it).setPositiveButton("OK",null).show()}; true }
+        groups.setOnItemLongClickListener { _,_,p,_ ->
+            groupNames.getOrNull(p)?.let{g->if(episodeSeries==null&&p>=(if(section==MediaKind.LIVE)3 else 4))groupActions(g)else TvDialogBuilder().setTitle("Gruppe").setMessage(g).setPositiveButton("OK",null).show()}; true
+        }
         channels.setOnItemClickListener { _,_,p,_ -> shown.getOrNull(p)?.let {
-            if(it.seriesId.isNotBlank())openSeries(it)
-            else if(it.kind!=MediaKind.LIVE){episodePosition=p;detail.visibility=View.VISIBLE;play(it);if(!full)toggleFull()}
+            if(it.seriesId.isNotBlank())openSeries(it,if(groupNames.getOrNull(groupIndex)==continueGroup)history.best(it,true) else null)
+            else if(it.kind!=MediaKind.LIVE){episodePosition=p;startVod(it,groupNames.getOrNull(groupIndex)==continueGroup)}
             else if(current?.url == it.url && !userStop) toggleFull() else play(it)
         } }
         channels.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
@@ -276,8 +299,16 @@ class MainActivity : Activity() {
         }
         fun bind(ch:Channel){
             item=ch;val data=cardData(ch)
+            val watched=history.best(ch)
             heading.text=(if(ch.url in favorites)"★ " else "")+ch.name
-            meta.text=data.meta;meta.visibility=if(data.meta.isBlank())View.GONE else View.VISIBLE
+            val progress=when {
+                watched==null->""
+                watched.completed&&ch.seriesId.isBlank()->"✓ Gesehen"
+                history.canResume(watched)->(if(ch.seriesId.isNotBlank())watched.label+" · " else "")+"▶ "+CatalogTools.playbackTime(watched.position)+(if(watched.duration>0)" / "+CatalogTools.playbackTime(watched.duration) else "")
+                ch.seriesId.isNotBlank()->"Zuletzt: "+watched.label
+                else->""
+            }
+            meta.text=listOf(progress,data.meta).filter{it.isNotBlank()}.joinToString(" · ");meta.visibility=if(meta.text.isBlank())View.GONE else View.VISIBLE
             summary.text=data.description.ifBlank{if(ch.seriesId.isNotBlank())"OK: Staffeln und Folgen öffnen" else "Keine Beschreibung verfügbar"}
             val bitmap=if(data.image.isBlank())null else artCache.get(data.image)
             poster.setImageBitmap(bitmap);noPoster.visibility=if(bitmap==null)View.VISIBLE else View.GONE
@@ -336,7 +367,7 @@ class MainActivity : Activity() {
             if(image!=null){
                 artBusy=true
                 artWorker.execute{
-                    val file=File(cacheDir,"card-art.tmp")
+                    val file=File(profileCache,"card-art.tmp")
                     val bmp=try{
                         Epg.download(image,file,3L*1024*1024,short=true)
                         val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeFile(file.path,bounds)
@@ -367,17 +398,22 @@ class MainActivity : Activity() {
             .setPositiveButton("OK",null).setNeutralButton(if(ch.url in favorites)"Favorit entfernen" else "Als Favorit"){_,_->favorite(ch)}.show()
     }
     private fun updateSectionButtons() {
+        guideButton.visibility=if(section==MediaKind.LIVE)View.VISIBLE else View.GONE
         val counts=all.groupingBy { it.kind }.eachCount()
         sectionButtons.forEach { (kind,b) -> val chosen=kind==section;b.isActivated=chosen;b.setTypeface(null,if(chosen)Typeface.BOLD else Typeface.NORMAL);b.text=(if(chosen) "● " else "")+kind.label+" (${counts[kind] ?: 0})" }
     }
     private fun selectSection(kind: MediaKind) {
-        if(episodeSeries!=null){episodeSeries=null;episodes=emptyList()}
+        if(episodeSeries!=null){stopForBrowse();episodeSeries=null;episodes=emptyList()}
         if(kind!=MediaKind.LIVE||current?.kind!=MediaKind.LIVE)stopForBrowse()
-        section=kind;applyBrowseLayout();if(kind==MediaKind.LIVE&&current==null)title.text="Kein Sender ausgewählt"; sectionItems=CatalogTools.prioritize(all.filter{it.kind==kind},preferredGroup); groupIndex=0; search="";activeSearch=false
-        groupNames=listOf("Alle ${if(kind==MediaKind.LIVE) "Sender" else kind.label}", "★ Favoriten") + CatalogTools.groups(sectionItems,preferredGroup)
+        section=kind;applyBrowseLayout();if(kind==MediaKind.LIVE&&current==null)title.text="Kein Sender ausgewählt"; sectionItems=CatalogTools.prioritize(GroupSettings.visible(all.filter{it.kind==kind},hiddenGroups(kind)),preferredGroup); groupIndex=0; search="";activeSearch=false
+        groupNames=catalogGroups(kind)
         refreshGroupLabels();groups.setSelection(0); updateSectionButtons(); showGroup()
         if(sectionItems.isEmpty()) status.text="Keine Einträge in ${kind.label}."
         else if(!loading && current==null)status.text="${sectionItems.size} Einträge · Auswahl mit OK"
+    }
+    private fun catalogGroups(kind:MediaKind):List<String>{
+        val base=listOf("Alle ${if(kind==MediaKind.LIVE)"Sender" else kind.label}","★ Favoriten")
+        return base+(if(kind==MediaKind.LIVE)listOf(recentGroup)else listOf(continueGroup,recentGroup))+GroupSettings.order(CatalogTools.groups(sectionItems,preferredGroup),pinnedGroups(kind),hiddenGroups(kind))
     }
     private fun refreshGroupLabels(){val selected=if(activeSearch)-1 else groupIndex;groupAdapter.set(CatalogTools.groupDisplayNames(groupNames).mapIndexed{i,name->if(i==selected)"● $name" else name},selected)}
     private fun focusResults(){if(shown.isNotEmpty()){channels.requestFocus();channels.post{channels.setSelection(0)}}else sectionButtons[section]?.requestFocus()}
@@ -395,7 +431,13 @@ class MainActivity : Activity() {
             listHeading.text="Serien › ${series.name} › ${groupNames.getOrNull(groupIndex).orEmpty()} · ${shown.size} Folgen"
             return
         }
-        val base=when(groupIndex){0->sectionItems;1->sectionItems.filter{it.url in favorites};else->sectionItems.filter{it.group==groupNames.getOrNull(groupIndex)}}
+        val base=when{
+            groupIndex==0->sectionItems
+            groupIndex==1->sectionItems.filter{it.url in favorites}
+            groupNames.getOrNull(groupIndex)==continueGroup->history.ranked(sectionItems,true)
+            groupNames.getOrNull(groupIndex)==recentGroup->history.ranked(sectionItems,false)
+            else->sectionItems.filter{it.group==groupNames.getOrNull(groupIndex)}
+        }
         shown=if(activeSearch)CatalogTools.search(sectionItems,search)else base
         refreshRows()
         listHeading.text=CatalogTools.navigationLabel(section,groupNames.getOrNull(groupIndex).orEmpty(),search.takeIf{activeSearch},shown.size)
@@ -423,6 +465,43 @@ class MainActivity : Activity() {
         fun apply(code:String){preferredGroup=code.trim().uppercase().take(24);prefs.edit().putString("preferredGroup",preferredGroup).apply();selectSection(section);groups.requestFocus();Toast.makeText(this,if(preferredGroup.isEmpty())"Gruppen alphabetisch" else "$preferredGroup zuerst",Toast.LENGTH_SHORT).show()}
         TvDialogBuilder().setTitle("Gruppenreihenfolge").setSingleChoiceItems(labels,codes.indexOf(preferredGroup).takeIf{it>=0}?:4){d,which->d.dismiss();if(which<codes.size)apply(codes[which])else{val edit=EditText(this).apply{hint="z. B. FR oder UK";setSingleLine(true);setText(preferredGroup)};TvDialogBuilder().setTitle("Länderkennung").setView(edit).setPositiveButton("Speichern"){_,_->apply(edit.text.toString())}.setNegativeButton("Abbrechen",null).show()}}.setNegativeButton("Abbrechen",null).show()
     }
+    private fun groupActions(group:String){
+        val pinned=pinnedGroups();val kind=section
+        TvDialogBuilder().setTitle(group).setItems(arrayOf("Ganz nach oben verschieben",if(group in pinned)"Fixierung aufheben" else "Hinter fixierten Gruppen einsortieren","Gruppe ausblenden")){_,i->
+            when(i){
+                0->prefs.edit().putString("pinned_"+kind.name,com.google.gson.Gson().toJson(listOf(group)+pinned.filterNot{it==group})).apply()
+                1->{val order=pinned.filterNot{it==group}+(if(group in pinned)emptyList()else listOf(group));prefs.edit().putString("pinned_"+kind.name,com.google.gson.Gson().toJson(order)).apply()}
+                2->prefs.edit().putStringSet("hidden_"+kind.name,hiddenGroups(kind)+group).apply()
+            }
+            selectSection(kind);groups.requestFocus()
+        }.setNegativeButton("Abbrechen",null).show()
+    }
+    private fun hiddenGroupsDialog(){
+        val kind=section
+        val hidden=hiddenGroups(kind).sorted()
+        if(hidden.isEmpty()){TvDialogBuilder().setTitle("Ausgeblendete Gruppen · "+kind.label).setMessage("Keine ausgeblendeten Gruppen. OK auf einer Gruppe halten, um sie auszublenden oder nach oben zu setzen.").setPositiveButton("OK",null).show();return}
+        TvDialogBuilder().setTitle("Wieder einblenden · "+kind.label).setItems(hidden.toTypedArray()){_,i->prefs.edit().putStringSet("hidden_"+kind.name,hidden.toSet()-hidden[i]).apply();selectSection(kind);hiddenGroupsDialog()}.setNeutralButton("Alle einblenden"){_,_->prefs.edit().remove("hidden_"+kind.name).apply();selectSection(kind)}.setNegativeButton("Schließen",null).show()
+    }
+    private fun profilesDialog(){
+        if(loading){Toast.makeText(this,"Bitte laufenden Import abwarten",Toast.LENGTH_SHORT).show();return}
+        val ids=listOf("default")+profileIndex.getStringSet("ids",emptySet()).orEmpty().filter{it.matches(Regex("[a-z0-9-]{1,48}"))&&it!="default"}.sortedBy{profileName(it)}
+        fun switch(id:String){
+            if(id==profileId)return
+            if(loading){Toast.makeText(this,"Bitte laufenden Import abwarten",Toast.LENGTH_SHORT).show();return}
+            stopForBrowse();server?.close();profileIndex.edit().putString("active",id).apply();recreate()
+        }
+        TvDialogBuilder().setTitle("IPTV-Profile · "+profileName(profileId)).setItems((ids.map{(if(it==profileId)"● " else "")+profileName(it)}+"+ Neues Profil").toTypedArray()){_,i->
+            if(i<ids.size)switch(ids[i])else{
+                if(ids.size>=8){Toast.makeText(this,"Maximal 8 Profile",Toast.LENGTH_SHORT).show();return@setItems}
+                val edit=EditText(this).apply{hint="Profilname";setSingleLine(true)}
+                TvDialogBuilder().setTitle("Neues IPTV-Profil").setView(edit).setPositiveButton("Erstellen"){_,_->val name=edit.text.toString().trim().take(40).ifBlank{"IPTV "+ids.size};val id=java.util.UUID.randomUUID().toString();profileIndex.edit().putStringSet("ids",(ids-"default").toSet()+id).putString("name_"+id,name).apply();switch(id)}.setNegativeButton("Abbrechen",null).show()
+            }
+        }.setNegativeButton("Schließen",null).show()
+    }
+    private fun autoRefreshDialog(){
+        val values=listOf(0,12,24,48)
+        TvDialogBuilder().setTitle("Automatische Aktualisierung beim App-Start").setSingleChoiceItems(arrayOf("Aus","Alle 12 Stunden","Alle 24 Stunden","Alle 48 Stunden"),values.indexOf(autoRefreshHours)){d,i->autoRefreshHours=values[i];prefs.edit().putInt("autoRefreshHours",autoRefreshHours).apply();d.dismiss()}.setNegativeButton("Abbrechen",null).show()
+    }
     private fun bufferDialog(){val values=listOf(900,1500,2500,4000);TvDialogBuilder().setTitle("Netzwerkpuffer (beim nächsten Start)").setSingleChoiceItems(arrayOf("900 ms – schneller Wechsel","1500 ms – ausgewogen","2500 ms – stabiler","4000 ms – bei Aussetzern"),values.indexOf(cacheMs)){d,i->cacheMs=values[i];prefs.edit().putInt("cacheMs",cacheMs).apply();d.dismiss();Toast.makeText(this,"Puffer gilt ab dem nächsten Stream",Toast.LENGTH_SHORT).show()}.setNegativeButton("Abbrechen",null).show()}
     private fun audioKey(ch:Channel):String="audioDelay_"+MessageDigest.getInstance("SHA-256").digest(ch.url.toByteArray()).joinToString(""){"%02x".format(it)}
     private fun applyAudioDelay(value:Int, save:Boolean=true):Boolean {
@@ -438,6 +517,30 @@ class MainActivity : Activity() {
         val row=box(true);layout.addView(row);row.addView(button("−100 ms"){update(audioDelayMs-100)},LinearLayout.LayoutParams(0,dp(48),1f));row.addView(button("0 ms"){update(0)},LinearLayout.LayoutParams(0,dp(48),1f));row.addView(button("+100 ms"){update(audioDelayMs+100)},LinearLayout.LayoutParams(0,dp(48),1f));update(audioDelayMs)
         TvDialogBuilder().setTitle("Ton-Synchronisation").setView(layout).setPositiveButton("Fertig",null).show()
     }
+    private fun playerMenu(){
+        if(current==null){Toast.makeText(this,"Zuerst einen Sender oder Titel starten",Toast.LENGTH_SHORT).show();return}
+        TvDialogBuilder().setTitle("Wiedergabe").setItems(arrayOf("Tonspur auswählen","Untertitel auswählen","Bildformat","Ton-Synchronisation")){_,i->when(i){0->trackDialog(false);1->trackDialog(true);2->aspectDialog();3->audioSyncDialog()}}.setNegativeButton("Schließen",null).show()
+    }
+    private fun trackDialog(subtitles:Boolean){
+        val p=player?:return
+        try{
+            val tracks=(if(subtitles)p.spuTracks else p.audioTracks).orEmpty().filter{it.id>=0}
+            val ids=(if(subtitles)listOf(-1)else emptyList())+tracks.map{it.id}
+            val names=(if(subtitles)listOf("Aus")else emptyList())+tracks.map{it.name?.takeIf{n->n.isNotBlank()}?:"Spur ${it.id}"}
+            if(tracks.isEmpty()){TvDialogBuilder().setTitle(if(subtitles)"Untertitel" else "Tonspuren").setMessage("Der Stream stellt aktuell keine auswählbaren Spuren bereit.").setPositiveButton("OK",null).show();return}
+            val selected=if(subtitles)p.spuTrack else p.audioTrack
+            TvDialogBuilder().setTitle(if(subtitles)"Untertitel" else "Tonspur").setSingleChoiceItems(names.toTypedArray(),ids.indexOf(selected)){d,i->
+                try{val ok=if(subtitles)p.setSpuTrack(ids[i])else p.setAudioTrack(ids[i]);if(!ok)Toast.makeText(this,"Spur nicht verfügbar",Toast.LENGTH_SHORT).show()}catch(_:Exception){Toast.makeText(this,"Spur nicht verfügbar",Toast.LENGTH_SHORT).show()};d.dismiss()
+            }.setNegativeButton("Abbrechen",null).show()
+        }catch(_:Exception){Toast.makeText(this,"Spuren noch nicht verfügbar",Toast.LENGTH_SHORT).show()}
+    }
+    private fun applyAspect(){
+        val p=player?:return
+        try{p.scale=0f;p.aspectRatio=listOf<String?>(null,"16:9","4:3","21:9")[aspectChoice]}catch(_:Exception){}
+    }
+    private fun aspectDialog(){
+        TvDialogBuilder().setTitle("Bildformat").setSingleChoiceItems(arrayOf("Original / automatisch","16:9","4:3","21:9"),aspectChoice){d,i->aspectChoice=i;prefs.edit().putInt("aspectChoice",i).apply();applyAspect();d.dismiss()}.setNegativeButton("Abbrechen",null).show()
+    }
     private fun seriesOptionsDialog(){
         val options=arrayOf("Nächste Folge automatisch: "+(if(autoplayNext)"Ein" else "Aus"),"Countdown: $nextCountdownSeconds Sekunden","Intro ohne Zeitmarke: "+(if(introSkipSeconds==0)"Kein Sprung" else "$introSkipSeconds Sekunden"))
         TvDialogBuilder().setTitle("Serien-Wiedergabe").setItems(options){_,which->
@@ -448,7 +551,7 @@ class MainActivity : Activity() {
             }
         }.setNegativeButton("Schließen",null).show()
     }
-    private fun setupDialog(){ TvDialogBuilder().setTitle("IPTV einrichten").setItems(arrayOf("Handy / PC im Heimnetz (QR-Code)","M3U-Link per Fernbedienung","Xtream Codes (direkte API)","Letzter Importstatus","Gespeicherten Link als Xtream-API laden","Gruppenreihenfolge · ${preferredGroup.ifBlank{"Alphabetisch"}}","Netzwerkpuffer · $cacheMs ms","Ton-Synchronisation","Gespeicherte Zugangsdaten anzeigen","EPG-Adresse (XMLTV)","Serien-Wiedergabe")){_,which->when(which){0->webSetup();1->manual(false);2->manual(true);3->TvDialogBuilder().setTitle("Importstatus").setMessage(lastImport).setPositiveButton("OK",null).show();4->{val url=prefs.getString("source",null);if(url!=null&&XtreamAccount.fromLink(url)!=null)importSource(url,true)else manual(true)};5->groupPriorityDialog();6->bufferDialog();7->audioSyncDialog();8->savedCredentialsDialog();9->epgSetupDialog();10->seriesOptionsDialog()}}.setNegativeButton("Schließen",null).show() }
+    private fun setupDialog(){ TvDialogBuilder().setTitle("IPTV einrichten").setItems(arrayOf("Handy / PC im Heimnetz (QR-Code)","M3U-Link per Fernbedienung","Xtream Codes (direkte API)","Letzter Importstatus","Gespeicherten Link als Xtream-API laden","Gruppenreihenfolge · ${preferredGroup.ifBlank{"Alphabetisch"}}","Netzwerkpuffer · $cacheMs ms","Ton-Synchronisation","Gespeicherte Zugangsdaten anzeigen","EPG-Adresse (XMLTV)","Serien-Wiedergabe","Wiedergabeverlauf löschen","Ausgeblendete Gruppen anzeigen","Playlist automatisch aktualisieren","IPTV-Profile · "+profileName(profileId))){_,which->when(which){0->webSetup();1->manual(false);2->manual(true);3->TvDialogBuilder().setTitle("Importstatus").setMessage(lastImport).setPositiveButton("OK",null).show();4->{val url=prefs.getString("source",null);if(url!=null&&XtreamAccount.fromLink(url)!=null)importSource(url,true)else manual(true)};5->groupPriorityDialog();6->bufferDialog();7->audioSyncDialog();8->savedCredentialsDialog();9->epgSetupDialog();10->seriesOptionsDialog();11->TvDialogBuilder().setTitle("Verlauf löschen?").setMessage("Entfernt gespeicherte Positionen und Gesehen-Markierungen. Favoriten bleiben erhalten.").setPositiveButton("Löschen"){_,_->history.clear();prefs.edit().remove("watchHistory").apply();showGroup()}.setNegativeButton("Abbrechen",null).show();12->hiddenGroupsDialog();13->autoRefreshDialog();14->profilesDialog()}}.setNegativeButton("Schließen",null).show() }
     private fun savedCredentialsDialog(){
         val source=prefs.getString("source",null)
         if(source.isNullOrBlank()){
@@ -486,39 +589,53 @@ class MainActivity : Activity() {
         if(url==null) setupDialog() else importSource(url,preferredApi(url))
     }
     private fun loadCached() {
-        val hasCache=File(filesDir,"playlist.m3u").isFile
+        val hasCache=File(profileFiles,"playlist.m3u").isFile
         loading=true
         if(hasCache)showImportStage("Gespeicherte Senderliste wird geladen…")
         worker.execute {
-            val parsed=try { PlaylistLoader.read(File(filesDir,"playlist.m3u"),prefs.getString("cacheSource",prefs.getString("source",null))) } catch(_:Exception){null};val list=parsed?.channels.orEmpty()
+            val parsed=try { PlaylistLoader.read(File(profileFiles,"playlist.m3u"),prefs.getString("cacheSource",prefs.getString("source",null))) } catch(_:Exception){null};val list=parsed?.channels.orEmpty()
             ui.post { if(!isDestroyed) {
                 loading=false;epgHeaderUrl=parsed?.epgUrl; initLists(list)
-                if(list.isNotEmpty())finishImportNotice("Senderliste bereit · ${list.size} Einträge",true)
+                if(list.isNotEmpty()){
+                    finishImportNotice("Senderliste bereit · ${list.size} Einträge",true)
+                    val now=System.currentTimeMillis();val last=prefs.getLong("lastRefreshAt",0L)
+                    if(last==0L)prefs.edit().putLong("lastRefreshAt",now).apply()
+                    else if(autoRefreshHours>0&&now-last>=autoRefreshHours*3600000L){
+                        prefs.getString("source",null)?.let{url->
+                            val previous=prefs.getString("lastImportedSource",prefs.getString("cacheSource",null))
+                            if(url==previous&&preferredApi(url)==prefs.getBoolean("cacheApi",false))importSource(url,preferredApi(url),automatic=true)
+                        }
+                    }
+                }
                 else {val source=prefs.getString("source",null);if(source!=null)importSource(source,preferredApi(source))else if(hasCache)finishImportNotice("Keine gespeicherten Einträge gefunden",false)}
             }}
         }
     }
     private fun preferredApi(url:String):Boolean = prefs.getBoolean("sourceApi",false) || (lastImport.contains("HTTP 884") && XtreamAccount.fromLink(url)!=null)
-    private fun importSource(url:String, api:Boolean=false) {
+    private fun importSource(url:String, api:Boolean=false,automatic:Boolean=false) {
         if(loading) { Toast.makeText(this,"Import läuft bereits",Toast.LENGTH_SHORT).show(); return }
         // Remember the address independently from import success; keep the last valid cache until replacement succeeds.
         prefs.edit().putString("source",url).putBoolean("sourceApi",api).apply()
         loading=true; status.text="Playlist wird geladen…"; lastImport="Playlist wird geladen…";showImportStage("Senderliste wird geladen · Verbindung zum Anbieter…")
         worker.execute {
-            val temp=File(filesDir,"playlist.tmp")
+            val temp=File(profileFiles,"playlist.tmp")
             try {
                 val result=if(api){
                     val account=XtreamAccount.fromLink(url) ?: throw PlaylistFailure("Keine gültige Xtream-Adresse. Server, Benutzername und Passwort eingeben.")
                     XtreamClient.catalog(account){stage->ui.post{if(!isDestroyed&&loading)showImportStage(stage)}}.also{ui.post{if(!isDestroyed&&loading)showImportStage("Einträge werden gespeichert…")};XtreamClient.writeCache(temp,it.channels)}
                 }else PlaylistLoader.fetch(url,temp,onParsing={ui.post{if(!isDestroyed&&loading)showImportStage("Senderliste wird ausgewertet…")}}){ bytes -> ui.post { if(!isDestroyed && loading)showImportStage("Senderliste wird geladen · ${bytes/1024} KB empfangen") } }
-                if(!temp.renameTo(File(filesDir,"playlist.m3u")))throw PlaylistFailure("Playlist konnte nicht gespeichert werden.")
+                if(!temp.renameTo(File(profileFiles,"playlist.m3u")))throw PlaylistFailure("Playlist konnte nicht gespeichert werden.")
                 val counts=result.channels.groupingBy{it.kind}.eachCount()
                 val message="${if(api)"Xtream-API" else "M3U"}: Import erfolgreich: ${counts[MediaKind.LIVE]?:0} Live-TV, ${counts[MediaKind.MOVIE]?:0} Filme, ${counts[MediaKind.SERIES]?:0} Serien-Einträge."+(if(result.rejected>0)" ${result.rejected} ungültige Zeilen übersprungen." else "")
-                prefs.edit().putString("cacheSource",result.base ?: url).putString("lastImport",message).putBoolean("cacheApi",api).apply()
-                ui.post { if(!isDestroyed){loading=false; lastImport=message;epgHeaderUrl=result.epgUrl;epgCache.clear();initLists(result.channels);status.text=message;finishImportNotice("Senderliste aktualisiert · ${result.channels.size} Einträge",true);Toast.makeText(this,"Playlist übernommen: ${result.channels.size} Einträge",Toast.LENGTH_LONG).show()} }
+                prefs.edit().putString("cacheSource",result.base ?: url).putString("lastImport",message).putBoolean("cacheApi",api).putString("lastImportedSource",url).putLong("lastRefreshAt",System.currentTimeMillis()).apply()
+                ui.post { if(!isDestroyed){loading=false; lastImport=message;epgHeaderUrl=result.epgUrl;epgCache.clear()
+                    if(automatic&&(current!=null||episodeSeries!=null||activeSearch||full)){
+                        finishImportNotice("Liste aktualisiert · neue Einträge ab nächstem App-Start",true)
+                    }else{initLists(result.channels);status.text=message;finishImportNotice("Senderliste aktualisiert · ${result.channels.size} Einträge",true)}
+                    if(!automatic)Toast.makeText(this,"Playlist übernommen: ${result.channels.size} Einträge",Toast.LENGTH_LONG).show()} }
             } catch(e:Exception) {
                 temp.delete(); val message=PlaylistLoader.explain(e); prefs.edit().putString("lastImport",message).apply()
-                ui.post { if(!isDestroyed){ loading=false;lastImport=message;status.text=message;finishImportNotice("Laden fehlgeschlagen · $message",false); if(active){val dialog=TvDialogBuilder().setTitle("Playlist-Import fehlgeschlagen").setMessage(message+(if(all.isNotEmpty())"\nDie bisherige Liste bleibt erhalten." else "\nDer Link bleibt gespeichert."));if(!api && e is PlaylistFailure && e.httpCode==884 && XtreamAccount.fromLink(url)!=null)dialog.setPositiveButton("Xtream-API verwenden"){_,_->importSource(url,true)}.setNegativeButton("Abbrechen",null)else dialog.setPositiveButton("OK",null);dialog.show()} } }
+                ui.post { if(!isDestroyed){ loading=false;lastImport=message;status.text=message;finishImportNotice("Laden fehlgeschlagen · $message",false); if(active&&!automatic){val dialog=TvDialogBuilder().setTitle("Playlist-Import fehlgeschlagen").setMessage(message+(if(all.isNotEmpty())"\nDie bisherige Liste bleibt erhalten." else "\nDer Link bleibt gespeichert."));if(!api && e is PlaylistFailure && e.httpCode==884 && XtreamAccount.fromLink(url)!=null)dialog.setPositiveButton("Xtream-API verwenden"){_,_->importSource(url,true)}.setNegativeButton("Abbrechen",null)else dialog.setPositiveButton("OK",null);dialog.show()} } }
             }
         }
     }
@@ -540,9 +657,9 @@ class MainActivity : Activity() {
             try{if(account!=null&&explicit.isBlank())data=XtreamClient.epg(account,ch)}catch(_:Exception){failed=true}
             if(data.isEmpty()&&explicit.isNotBlank()&&ch.epgId.isNotBlank()&&token==epgToken){
                 try{
-                    val file=File(cacheDir,"epg.xml");val now=System.currentTimeMillis()
+                    val file=File(profileCache,"epg.xml");val now=System.currentTimeMillis()
                     if(epgXmlCachedUrl!=explicit||!file.isFile||now-file.lastModified()>30*60000){
-                        val temp=File(cacheDir,"epg.tmp");try{Epg.download(explicit,temp);if(!temp.renameTo(file))throw IOException("Speichern");epgXmlCachedUrl=explicit}finally{temp.delete()}
+                        val temp=File(profileCache,"epg.tmp");try{Epg.download(explicit,temp);if(!temp.renameTo(file))throw IOException("Speichern");epgXmlCachedUrl=explicit}finally{temp.delete()}
                     }
                     data=file.inputStream().buffered().use{Epg.parseXml(it,ch.epgId)}
                 }catch(_:Exception){failed=true}
@@ -561,12 +678,89 @@ class MainActivity : Activity() {
         epgProgress.visibility=if(running!=null)View.VISIBLE else View.GONE
         if(running!=null)epgProgress.progress=Epg.progress(running,now)
     }
+    /** Load a single four-channel page. XMLTV is streamed once for the page. */
+    private fun guideDialog(){
+        val items=shown.filter{it.kind==MediaKind.LIVE}
+        if(items.isEmpty()){Toast.makeText(this,"Keine Sender in dieser Gruppe",Toast.LENGTH_SHORT).show();return}
+        val layout=box().apply{setPadding(dp(12),dp(4),dp(12),dp(4))}
+        val nav=box(true);layout.addView(nav)
+        val heading=text("",15f,mint);layout.addView(heading,LinearLayout.LayoutParams(-1,dp(30)))
+        val timeline=box();layout.addView(timeline)
+        val pageSize=4
+        var start=(channels.selectedItemPosition.coerceAtLeast(0)/pageSize*pageSize).coerceAtMost((items.lastIndex/pageSize)*pageSize)
+        val window=2*3600000L;val base=System.currentTimeMillis()/1800000L*1800000L;var offset=0
+        var data=emptyMap<String,List<Programme>>();var ready=false
+        var open=true
+        lateinit var dialog:AlertDialog
+        fun render(){
+            timeline.removeAllViews()
+            val from=base+offset*window;val to=from+window
+            heading.text="Sender ${start+1}–${minOf(start+pageSize,items.size)} von ${items.size} · "+Epg.time(from)+"–"+Epg.time(to)
+            val axis=box(true);axis.addView(text("Sender",13f,muted),LinearLayout.LayoutParams(dp(145),dp(26)))
+            for(i in 0..3)axis.addView(text(Epg.time(from+i*1800000L),13f,muted),LinearLayout.LayoutParams(0,dp(26),1f))
+            timeline.addView(axis)
+            for(ch in items.drop(start).take(pageSize)){
+                val row=box(true)
+                val select=button(ch.name){dialog.dismiss();play(ch)}.apply{maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;textSize=12f}
+                row.addView(select,LinearLayout.LayoutParams(dp(145),dp(65)))
+                var cursor=from
+                fun blank(until:Long){if(until>cursor){row.addView(text(if(!ready)"Lädt…" else "–",12f,muted).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,dp(65),(until-cursor).toFloat()));cursor=until}}
+                for(pr in data[ch.url].orEmpty().filter{it.end>from&&it.start<to}.sortedBy{it.start}){
+                    val begin=maxOf(cursor,pr.start,from);val end=minOf(to,pr.end)
+                    if(end<=begin)continue
+                    blank(begin)
+                    val b=button(pr.title){TvDialogBuilder().setTitle(pr.title).setMessage(Epg.range(pr)+"\n\n"+pr.description.ifBlank{"Keine Beschreibung verfügbar"}).setPositiveButton("OK",null).show()}.apply{maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;textSize=12f;setPadding(dp(4),0,dp(4),0)}
+                    row.addView(b,LinearLayout.LayoutParams(0,dp(65),(end-begin).toFloat()).apply{leftMargin=dp(1)})
+                    cursor=end
+                }
+                blank(to);timeline.addView(row)
+            }
+        }
+        fun load(){
+            ready=false;data=emptyMap();render()
+            val token=++guideToken;val page=items.drop(start).take(pageSize)
+            val account=prefs.getString("cacheSource",null)?.let{XtreamAccount.fromLink(it)}
+            val explicit=prefs.getString("epgUrl","").orEmpty().ifBlank{epgHeaderUrl.orEmpty()}
+            val cached=page.mapNotNull{ch->epgCache[ch.url+"|"+explicit]?.takeIf{SystemClock.elapsedRealtime()-it.first<300000}?.let{ch.url to it.second}}.toMap()
+            epgWorker.execute{
+                if(token!=guideToken)return@execute
+                val result=cached.toMutableMap()
+                try{
+                    if(explicit.isNotBlank()){
+                        val file=File(profileCache,"epg.xml");val now=System.currentTimeMillis()
+                        if(epgXmlCachedUrl!=explicit||!file.isFile||now-file.lastModified()>30*60000){
+                            val temp=File(profileCache,"epg.tmp");try{Epg.download(explicit,temp);if(!temp.renameTo(file))throw IOException("Speichern");epgXmlCachedUrl=explicit}finally{temp.delete()}
+                        }
+                        val ids=page.map{it.epgId}.filter{it.isNotBlank()}.toSet()
+                        if(ids.isNotEmpty()&&token==guideToken){
+                            val xml=file.inputStream().buffered().use{Epg.parseXmlPage(it,ids)}
+                            for(ch in page)result[ch.url]=xml[ch.epgId].orEmpty()
+                        }
+                    }else if(account!=null){
+                        for(ch in page){if(token!=guideToken)break;if(ch.url !in result)try{result[ch.url]=XtreamClient.epg(account,ch)}catch(_:Exception){}}
+                    }
+                }catch(_:Exception){}
+                ui.post{if(open&&!isDestroyed&&token==guideToken){data=result;ready=true;for((url,pr) in result)epgCache[url+"|"+explicit]=SystemClock.elapsedRealtime() to pr;render()}}
+            }
+        }
+        fun control(label:String,action:()->Unit){nav.addView(button(label,action).apply{textSize=12f;setPadding(dp(4),0,dp(4),0)},LinearLayout.LayoutParams(0,dp(44),1f))}
+        control("↑ Sender"){if(start>0){start=(start-pageSize).coerceAtLeast(0);load()}}
+        control("↓ Sender"){if(start+pageSize<items.size){start+=pageSize;load()}}
+        control("−2 Stunden"){if(offset>0){offset--;render()}}
+        control("Jetzt"){offset=0;render()}
+        control("+2 Stunden"){if(offset<23){offset++;render()}}
+        dialog=TvDialogBuilder().setTitle("TV-Guide · "+groupNames.getOrNull(groupIndex).orEmpty()).setView(layout).setNegativeButton("Schließen",null).create()
+        dialog.setOnDismissListener{open=false;guideToken++}
+        dialog.showTv();dialog.window?.setLayout((resources.displayMetrics.widthPixels*0.94).toInt(),-2)
+        load()
+    }
     private fun programmeDialog(){
         if(programme.isEmpty()){TvDialogBuilder().setTitle("TV-Programm").setMessage(epgMessage.ifBlank{"Keine Programmdaten verfügbar"}).setPositiveButton("OK",null).show();return}
         val now=System.currentTimeMillis();val items=programme.filter{it.end>now}.ifEmpty{programme}
         TvDialogBuilder().setTitle("TV-Programm · ${current?.name.orEmpty()}").setItems(items.map{"${Epg.range(it)}  ${it.title}"}.toTypedArray()){_,p->val item=items[p];TvDialogBuilder().setTitle(item.title).setMessage(Epg.range(item)+"\n\n"+item.description.ifBlank{"Keine Beschreibung verfügbar"}).setPositiveButton("OK",null).show()}.setNegativeButton("Zurück",null).show()
     }
     private fun stopForBrowse(){
+        sampleHistory(true);ui.removeCallbacks(historyTicker);resumePending=null
         userStop=true;playbackGeneration++;clearSeriesAction();retry?.let{ui.removeCallbacks(it)};retry=null;player?.stop();current=null;epgToken++;renderEpg()
     }
     private fun enterEpisodes(series:Channel,items:List<Channel>){
@@ -576,30 +770,78 @@ class MainActivity : Activity() {
     }
     private fun leaveEpisodes(){
         stopForBrowse();episodeSeries=null;episodes=emptyList();section=MediaKind.SERIES;applyBrowseLayout()
-        groupNames=listOf("Alle Serien","★ Favoriten")+CatalogTools.groups(sectionItems,preferredGroup)
+        groupNames=catalogGroups(MediaKind.SERIES)
         groupIndex=returnGroup.coerceIn(0,groupNames.lastIndex);search=returnSearch;activeSearch=returnActiveSearch
         refreshGroupLabels();groups.setSelection(groupIndex);showGroup();channels.requestFocus();if(shown.isNotEmpty())channels.setSelection(returnPosition.coerceIn(0,shown.lastIndex))
         title.text="Serie auswählen";status.text="OK: Folgenübersicht öffnen"
     }
-    private fun openSeries(series:Channel) {
+    private fun openSeries(series:Channel,resume:WatchEntry?=null) {
         if(loading){Toast.makeText(this,"Bitte laufenden Import abwarten",Toast.LENGTH_SHORT).show();return}
         val account=prefs.getString("cacheSource",null)?.let{XtreamAccount.fromLink(it)}
         if(account==null||!prefs.getBoolean("cacheApi",false)){Toast.makeText(this,"Serie benötigt einen gültigen Xtream-Zugang",Toast.LENGTH_LONG).show();return}
         loading=true;status.text="Folgen werden geladen…";Toast.makeText(this,"Folgen werden geladen…",Toast.LENGTH_SHORT).show()
-        worker.execute{try{val items=XtreamClient.episodes(account,series);ui.post{if(!isDestroyed){loading=false;if(active&&section==MediaKind.SERIES)enterEpisodes(series,items)}}}catch(e:Exception){ui.post{if(!isDestroyed){loading=false;status.text=PlaylistLoader.explain(e);if(active)TvDialogBuilder().setTitle("Folgen nicht verfügbar").setMessage(PlaylistLoader.explain(e)).setPositiveButton("OK",null).show()}}}}
+        worker.execute{try{val items=XtreamClient.episodes(account,series);ui.post{if(!isDestroyed){loading=false;if(active&&section==MediaKind.SERIES){
+            enterEpisodes(series,items)
+            if(resume!=null){
+                val target=items.firstOrNull{WatchHistory.key(it)==resume.key}
+                if(target!=null){episodePosition=shown.indexOf(target).coerceAtLeast(0);startVod(target,true)}
+                else Toast.makeText(this,"Gespeicherte Folge ist nicht mehr verfügbar",Toast.LENGTH_LONG).show()
+            }
+        }}}}catch(e:Exception){ui.post{if(!isDestroyed){loading=false;status.text=PlaylistLoader.explain(e);if(active)TvDialogBuilder().setTitle("Folgen nicht verfügbar").setMessage(PlaylistLoader.explain(e)).setPositiveButton("OK",null).show()}}}}
+    }
+    private fun startVod(ch:Channel,directResume:Boolean=false){
+        val saved=history.entry(ch)?.takeIf{history.canResume(it)}
+        fun start(position:Long){detail.visibility=View.VISIBLE;play(ch,resumePosition=position);if(!full)toggleFull()}
+        if(saved==null){start(0);return}
+        if(directResume){start(saved.position);return}
+        TvDialogBuilder().setTitle(ch.name).setItems(arrayOf("Fortsetzen bei "+CatalogTools.playbackTime(saved.position),"Von vorne starten")){_,i->start(if(i==0)saved.position else 0)}.setNegativeButton("Abbrechen",null).show()
+    }
+    private fun storeHistory(ch:Channel,position:Long,duration:Long,completed:Boolean=false){
+        if(history.save(ch,episodeSeries,position,duration,completed)){
+            prefs.edit().putString("watchHistory",history.json()).apply();lastHistoryWrite=SystemClock.elapsedRealtime()
+        }
+    }
+    private fun sampleHistory(force:Boolean=false){
+        if(!isVod()||userStop)return
+        val p=player?:return
+        val ch=current?:return
+        val now=SystemClock.elapsedRealtime()
+        val actual=try{p.time}catch(_:Exception){-1L}
+        val duration=try{p.length}catch(_:Exception){-1L}
+        val pending=resumePending
+        if(pending!=null){
+            if(force)return // don't overwrite a saved position before a resume has been attempted
+            if(now>=resumeUntil){
+                resumePending=null;showPlaybackOverlay("Fortsetzen nicht möglich – Stream nicht spulbar.")
+            }else if(p.isPlaying&&p.isSeekable&&duration>0L){
+                val target=pending.coerceAtMost((duration-1000L).coerceAtLeast(0L))
+                if(target>=5000L&&(try{p.setTime(target,false)>=0}catch(_:Exception){false})){
+                    lastVodPosition=target;lastVodDuration=duration;resumePending=null;pendingSeek=target;lastSeekAt=now;showPlaybackOverlay("Fortgesetzt bei "+CatalogTools.playbackTime(target))
+                }else{resumePending=null;showPlaybackOverlay("Fortsetzen nicht unterstützt.")}
+            }
+            return
+        }
+        if(pendingSeek!=null&&now-lastSeekAt<2500L)return
+        if(actual>=0)lastVodPosition=actual
+        if(duration>0)lastVodDuration=duration
+        if(force||(!vodPaused&&p.isPlaying&&now-lastHistoryWrite>=15000L))storeHistory(ch,lastVodPosition,lastVodDuration)
     }
     private fun ensurePlayer():MediaPlayer{
         player?.let{return it}
         val l=LibVLC(this,arrayListOf("--network-caching=$cacheMs","--no-video-title-show"));lib=l
         val p=MediaPlayer(l);player=p;p.attachViews(video,null,false,false);return p
     }
-    private fun play(ch:Channel, reset:Boolean=true){
+    private fun play(ch:Channel, reset:Boolean=true,resumePosition:Long=0L){
         if(!active)return
         if(ch.seriesId.isNotBlank()){openSeries(ch);return}
+        sampleHistory(true)
+        ui.removeCallbacks(historyTicker)
         retry?.let{ui.removeCallbacks(it)};retry=null
         val generation=++playbackGeneration
         clearSeriesAction();introUsed=false;lastSeriesTime=0L;lastSeriesDuration=0L
-        current=ch;if(ch.kind==MediaKind.LIVE)loadEpg(ch)else{epgToken++;renderEpg()}
+        current=ch;lastVodPosition=0L;lastVodDuration=0L;lastHistoryWrite=SystemClock.elapsedRealtime()
+        resumePending=resumePosition.takeIf{it>=5000};resumeUntil=SystemClock.elapsedRealtime()+25000L
+        if(ch.kind==MediaKind.LIVE)loadEpg(ch)else{epgToken++;renderEpg()}
         pendingSeek=null;lastSeekAt=0L;vodPaused=false;hidePlaybackOverlay()
         audioDelayMs=prefs.getInt(audioKey(ch),0);userStop=false;if(reset)attempts=0
         title.text=ch.name;status.text="Verbindung wird aufgebaut…"
@@ -611,8 +853,10 @@ class MainActivity : Activity() {
                     ui.post{
                         if(!active||player!==p||generation!=playbackGeneration||userStop)return@post
                         when(event.type){
-                            MediaPlayer.Event.Playing->{vodPaused=false;applyAudioDelay(audioDelayMs,false);status.text="${current?.kind?.label ?: ""} · Wiedergabe";attempts=0}
-                            MediaPlayer.Event.Paused->{vodPaused=true;status.text="Pausiert"}
+                            MediaPlayer.Event.Playing->{vodPaused=false;applyAudioDelay(audioDelayMs,false);applyAspect();status.text="${current?.kind?.label ?: ""} · Wiedergabe";attempts=0
+                                if(ch.kind==MediaKind.LIVE&&lastHistoryWrite!=Long.MAX_VALUE){storeHistory(ch,0,0);lastHistoryWrite=Long.MAX_VALUE}
+                            }
+                            MediaPlayer.Event.Paused->{vodPaused=true;status.text="Pausiert";sampleHistory(true)}
                             MediaPlayer.Event.Buffering->status.text="Puffert…"
                             MediaPlayer.Event.EncounteredError->scheduleRetry()
                             MediaPlayer.Event.EndReached->if(current?.kind==MediaKind.LIVE)scheduleRetry()else finishVod()
@@ -621,6 +865,7 @@ class MainActivity : Activity() {
                     }
             }
             p.play()
+            if(isVod())ui.post(historyTicker)
             if(full&&isSeriesEpisode())startSeriesTicker()
         }catch(_:Exception){scheduleRetry()}
     }
@@ -670,14 +915,18 @@ class MainActivity : Activity() {
     }
     private fun finishVod(){
         val ch=current?:return
+        ui.removeCallbacks(historyTicker)
+        val endPosition=maxOf(lastVodPosition,lastSeriesTime,try{player?.time?:0L}catch(_:Exception){0L})
+        val length=maxOf(lastVodDuration,lastSeriesDuration,try{player?.length?:0L}catch(_:Exception){0L})
+        val completed=EpisodePlayback.completedNormally(endPosition,length)
+        if(resumePending==null)storeHistory(ch,endPosition,length,completed)
+        resumePending=null
         status.text="Wiedergabe beendet";userStop=true;pendingSeek=null
         retry?.let{ui.removeCallbacks(it)};retry=null
         val next=if(full&&episodeSeries!=null)EpisodePlayback.next(episodes,ch)else null
         if(next!=null){
             hidePlaybackOverlay();nextEpisode=next
-            val p=player
-            val endPosition=maxOf(lastSeriesTime,try{p?.time?:0L}catch(_:Exception){0L})
-            val length=lastSeriesDuration.takeIf{it>0}?:try{p?.length?:0L}catch(_:Exception){0L}
+
             nextDeadline=if(autoplayNext&&hasWindowFocus()&&EpisodePlayback.completedNormally(endPosition,length))SystemClock.elapsedRealtime()+nextCountdownSeconds*1000L else null
             startSeriesTicker();renderNext()
         }else{ui.removeCallbacks(seriesTicker);seriesAction.visibility=View.GONE;showPlaybackOverlay("Wiedergabe beendet · Zurück zur Übersicht")}
@@ -694,7 +943,7 @@ class MainActivity : Activity() {
         episodePosition=shown.indexOfFirst{it.url==next.url}.coerceAtLeast(0)
         play(next);showPlaybackOverlay("Nächste Folge: ${next.name}")
     }
-    private fun scheduleRetry(){if(retry!=null||!active||userStop)return;val ch=current?:return;if(attempts>=3){status.text="Stream nicht erreichbar. Sender erneut wählen.";userStop=true;return};attempts++;status.text="Verbindung unterbrochen · Versuch $attempts/3";retry=Runnable{retry=null;if(current==ch&&active)play(ch,false)};ui.postDelayed(retry!!,attempts*1500L)}
+    private fun scheduleRetry(){if(retry!=null||!active||userStop)return;val ch=current?:return;if(attempts>=3){status.text="Stream nicht erreichbar. Sender erneut wählen.";userStop=true;return};attempts++;status.text="Verbindung unterbrochen · Versuch $attempts/3";retry=Runnable{retry=null;if(current==ch&&active)play(ch,false,resumePending?:lastVodPosition)};ui.postDelayed(retry!!,attempts*1500L)}
     private fun isVod():Boolean=current?.let{it.kind!=MediaKind.LIVE&&it.seriesId.isBlank()}==true
     private fun hidePlaybackOverlay(){
         overlayHide?.let{ui.removeCallbacks(it)};overlayHide=null
@@ -712,7 +961,7 @@ class MainActivity : Activity() {
         playbackTime.text=(if(pendingSeek!=null)"Spule zu " else if(vodPaused)"Pause · " else "")+CatalogTools.playbackTime(position)+" / "+if(duration>0)CatalogTools.playbackTime(duration) else "--:--"
         playbackProgress.visibility=if(duration>0)View.VISIBLE else View.GONE
         if(duration>0)playbackProgress.progress=CatalogTools.playbackProgress(position,duration)
-        playbackHint.text=playbackNotice?:"← / → 10 s spulen · Gedrückt halten: schneller · ↓ Pause / Weiter · ↑ Ton-Sync · Zurück: Übersicht"
+        playbackHint.text=playbackNotice?:"← / → 10 s spulen · Gedrückt halten: schneller · ↓ Pause / Weiter · ↑ Player-Menü · Zurück: Übersicht"
     }
     private fun showPlaybackOverlay(notice:String?=null){
         if(!full||!isVod()||!active)return
@@ -758,6 +1007,8 @@ class MainActivity : Activity() {
         if(!full){
             hidePlaybackOverlay();clearSeriesAction()
             if(cardsMode())stopForBrowse()
+            if(!activeSearch&&episodeSeries==null&&groupNames.getOrNull(groupIndex) in listOf(continueGroup,recentGroup))showGroup()
+            else if(cardsMode())cardAdapter.notifyDataSetChanged()
             applyBrowseLayout()
             channels.requestFocus()
             if(cardsMode()&&shown.isNotEmpty()){channels.setSelection(resumePosition.coerceIn(0,shown.lastIndex));scheduleCardWork()}
@@ -781,12 +1032,12 @@ class MainActivity : Activity() {
                 KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_MEDIA_REWIND->{seekVod(-1,event.repeatCount);true}
                 KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD->{seekVod(1,event.repeatCount);true}
                 KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE->{if(event.repeatCount==0)pauseVod();true}
-                KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_MENU->{if(event.repeatCount==0)audioSyncDialog();true}
+                KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_MENU->{if(event.repeatCount==0)playerMenu();true}
                 KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER->{if(event.repeatCount==0){if(isSeriesEpisode()&&seriesAction.visibility==View.VISIBLE)skipIntro()else toggleFull()};true}
                 KeyEvent.KEYCODE_BACK->{if(event.repeatCount==0)toggleFull();true}
                 else->false
             }else when(key){
-                KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_MENU->{if(event.repeatCount==0)audioSyncDialog();true}
+                KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_MENU->{if(event.repeatCount==0)playerMenu();true}
                 KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_BACK->{if(event.repeatCount==0)toggleFull();true}
                 KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_CHANNEL_UP,KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_CHANNEL_DOWN->{val idx=shown.indexOf(current);val delta=if(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_CHANNEL_UP)1 else -1;if(current?.kind==MediaKind.LIVE&&shown.isNotEmpty())play(shown[(idx+delta+shown.size)%shown.size]);true}
                 else->false
@@ -796,7 +1047,7 @@ class MainActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
     @Deprecated("Deprecated in Android") override fun onBackPressed(){if(full)toggleFull()else if(episodeSeries!=null)leaveEpisodes()else super.onBackPressed()}
-    override fun onStart(){super.onStart();active=true;ui.post(epgTicker);current?.let{play(it)};scheduleCardWork()}
-    override fun onStop(){active=false;if(nextEpisode!=null&&full)toggleFull();clearSeriesAction();playbackGeneration++;cardWork?.let{ui.removeCallbacks(it)};cardWork=null;ui.removeCallbacks(epgTicker);hidePlaybackOverlay();fullKeys.clear();server?.close();server=null;retry?.let{ui.removeCallbacks(it)};retry=null;userStop=true;player?.stop();super.onStop()}
+    override fun onStart(){super.onStart();active=true;ui.post(epgTicker);current?.let{play(it,resumePosition=if(it.kind==MediaKind.LIVE)0L else history.entry(it)?.takeIf{history.canResume(it)}?.position?:0L)};scheduleCardWork()}
+    override fun onStop(){guideToken++;sampleHistory(true);ui.removeCallbacks(historyTicker);active=false;if(nextEpisode!=null&&full)toggleFull();clearSeriesAction();playbackGeneration++;cardWork?.let{ui.removeCallbacks(it)};cardWork=null;ui.removeCallbacks(epgTicker);hidePlaybackOverlay();fullKeys.clear();server?.close();server=null;retry?.let{ui.removeCallbacks(it)};retry=null;userStop=true;player?.stop();super.onStop()}
     override fun onDestroy(){player?.detachViews();player?.release();lib?.release();player=null;lib=null;worker.shutdownNow();epgWorker.shutdownNow();artWorker.shutdownNow();cardInfoWorker.shutdownNow();artCache.evictAll();infoCache.evictAll();ui.removeCallbacksAndMessages(null);super.onDestroy()}
 }

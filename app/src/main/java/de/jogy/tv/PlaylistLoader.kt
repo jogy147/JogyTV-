@@ -13,7 +13,7 @@ internal object PlaylistLoader {
         for (redirect in 0..8) {
             val conn = url.openConnection() as HttpURLConnection
             conn.connectTimeout = 20_000; conn.readTimeout = 60_000; conn.instanceFollowRedirects = false
-            conn.setRequestProperty("User-Agent", "JogyTV/0.2.1 (Android; LibVLC)")
+            conn.setRequestProperty("User-Agent", "JogyTV/0.3.0 (Android; LibVLC)")
             conn.setRequestProperty("Accept", "application/x-mpegURL, audio/x-mpegurl, text/plain, */*")
             conn.setRequestProperty("Accept-Encoding", "gzip")
             try {

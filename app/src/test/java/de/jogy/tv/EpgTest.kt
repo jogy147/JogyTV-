@@ -7,6 +7,8 @@ class EpgTest{
         val now=Epg.xmlTime("20261231123000 +0100")!!
         val items=Epg.parseXml(xml.byteInputStream(),"a",now)
         assertEquals(2,items.size);assertEquals("Mittag",Epg.current(items,now)?.title);assertEquals("Danach",Epg.next(items,now)?.title);assertEquals(500,Epg.progress(items[0],now));assertEquals("Beschreibung",items[0].description)
+        val page=Epg.parseXmlPage(xml.byteInputStream(),setOf("a","b","missing"),now)
+        assertEquals(2,page["a"]!!.size);assertEquals("Anderer Sender",page["b"]!!.single().title);assertTrue(page["missing"]!!.isEmpty())
     }
     @Test fun detectsM3uEpgAndEpisodeImage(){
         val raw="""#EXTM3U x-tvg-url="https://example.test/guide.xml.gz"
