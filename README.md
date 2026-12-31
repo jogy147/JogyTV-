@@ -4,13 +4,19 @@ Schlanker IPTV-Client für Google TV / Android TV. Eigenständiges, natives Layo
 
 ## Download und Entwicklungsstand
 
-Aktuell: **0.3.0**. Der offizielle Quellcode und die Anleitung liegen in diesem Repository.
+Aktuell: **0.3.0 (öffentliche Testversion)**.
+
+### APK direkt herunterladen
+
+- **[JogyTV-0.3.0-armeabi-v7a.apk – Chromecast / Google TV HD (32 Bit)](https://github.com/jogy147/JogyTV-/releases/download/v0.3.0/JogyTV-0.3.0-armeabi-v7a.apk)**
+- [JogyTV-0.3.0-arm64-v8a.apk – 64-Bit-Android-TV](https://github.com/jogy147/JogyTV-/releases/download/v0.3.0/JogyTV-0.3.0-arm64-v8a.apk)
+- [Alle Releases, Quellcodepaket und Prüfsummen](https://github.com/jogy147/JogyTV-/releases)
+
+Die veröffentlichten APKs sind dieselben signierten Testdateien, die zuvor direkt verteilt wurden. Sie können über eine bestehende JogyTV-Testinstallation mit derselben Signatur installiert werden. Eine separate GitHub-CI-Debug-APK kann eine andere Signatur haben. Dies ist eine Testversion.
 
 - [Android-Builds und Testergebnisse](https://github.com/jogy147/JogyTV-/actions)
 - [Build- und Teststatus](BUILD-STATUS.md)
 - [Abhängigkeiten und Lizenzhinweise](THIRD_PARTY.md)
-
-Die bisher an Tester verteilten APKs sind separat mit derselben lokalen Testsignatur signiert. GitHub-CI-Builds verwenden eine eigene Debug-Signatur und können deshalb nicht ohne Weiteres über eine bestehende lokale Testinstallation installiert werden. Eine öffentliche APK-Release-Veröffentlichung mit geprüften Lizenz-/Quellpaketen und stabiler Update-Signatur ist noch offen.
 
 ## APK per „Send Files to TV“ installieren
 
