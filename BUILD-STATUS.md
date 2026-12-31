@@ -1,4 +1,11 @@
-# Build- und Teststatus 0.2.0
+# Build- und Teststatus 0.2.1
+
+- Intro-Prompt im Vollbild: optional gültige Anbieter-Zeitmarken, ansonsten einstellbarer manueller Sprung.
+- Nächste Xtream-Serienfolge mit einstellbarem 10-s-Countdown (Standard), OK sofort, Zurück abbrechen, Staffelwechsel; bei unklarer Dauer oder vorzeitigem Ende nur manuell. Einstellungen lokal gespeichert.
+- Keine zusätzliche Bild-/Netzwerkbelastung; ein TV-Timer während der Wiedergabe.
+- TV-Praxistest weiterhin offen.
+
+## Änderungen 0.2.0
 
 - Native Kartenliste für Filme/Serien/Folgen, Live-TV bleibt dreispaltig. Titel, Bild, Jahr/Laufzeit und Beschreibung soweit verfügbar.
 - Recycelte Zeilen, 4 MiB Bildcache, maximal je ein Bild-/Metadatenauftrag gleichzeitig, nur sichtbare Karten, kein Abruf des gesamten Filmkatalogs im Hintergrund.
@@ -83,3 +90,9 @@
 
 - 28 lokale JUnit-Tests bestanden. Neue Tests für Metadatenformatierung, Zusammenführen von Katalog-/Detaildaten und M3U-Metadaten; der Xtream-Integrationstest prüft zusätzlich Filme, Serien und Folgen einschließlich Jahr/Laufzeit.
 - Fernbedienung, Kartenlayout und tatsächliche Performance am physischen HD-Stick noch nicht geprüft.
+
+## Validierung 0.2.1
+
+- 32 lokale JUnit-Tests bestanden. Neue Tests für Intro-Zeitmarken, begrenzten manuellen Sprung, Folgenreihenfolge und Countdown; Xtream-Test prüft numerische Folgen-/Staffeldaten und Intro-Metadaten.
+- Der vorherige GitHub-Gradle-Build scheiterte am redundanten `ndk.abiFilters` neben ABI-Splits; diese redundante Konfiguration wurde entfernt.
+- Fernbedienung, echtes LibVLC-Spulen, tatsächlicher Streamabschluss und Countdown am HD-Stick noch nicht praktisch geprüft.

@@ -57,6 +57,14 @@ class MainActivity : Activity() {
     private var pendingSeek:Long?=null; private var lastSeekAt=0L; private var vodPaused=false
     private var playbackNotice:String?=null
     private val fullKeys=mutableSetOf<Int>()
+    private lateinit var seriesAction:LinearLayout;private lateinit var seriesActionTitle:TextView;private lateinit var seriesActionText:TextView;private lateinit var seriesActionProgress:ProgressBar
+    private var introSkipSeconds=60;private var autoplayNext=true;private var nextCountdownSeconds=10
+    private var introUsed=false;private var nextEpisode:Channel?=null;private var nextDeadline:Long?=null
+    private var lastSeriesTime=0L;private var lastSeriesDuration=0L
+    private var playbackGeneration=0
+    private val seriesTicker=object:Runnable{
+        override fun run(){if(active&&full&&isSeriesEpisode()){val generation=playbackGeneration;updateSeriesAction();if(generation==playbackGeneration&&(!userStop||nextEpisode!=null))ui.postDelayed(this,500L)}}
+    }
     private lateinit var setup: Button; private lateinit var groupAdapter: RowAdapter; private lateinit var channelAdapter: RowAdapter; private lateinit var cardAdapter: CardAdapter
     private var all = emptyList<Channel>(); private var shown = emptyList<Channel>(); private var groupNames = listOf("Alle Sender")
     private var groupIndex = 0; private var current: Channel? = null; private var full = false; private var active = false; @Volatile private var loading = false
@@ -79,7 +87,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); immersive()
-        preferredGroup=prefs.getString("preferredGroup","DE") ?: "DE"; cacheMs=prefs.getInt("cacheMs",1500); favorites.addAll(prefs.getStringSet("favorites", emptySet()).orEmpty()); lastImport=prefs.getString("lastImport",lastImport) ?: lastImport; buildUI(); loadCached()
+        preferredGroup=prefs.getString("preferredGroup","DE") ?: "DE"; cacheMs=prefs.getInt("cacheMs",1500); favorites.addAll(prefs.getStringSet("favorites", emptySet()).orEmpty()); lastImport=prefs.getString("lastImport",lastImport) ?: lastImport
+        introSkipSeconds=EpisodePlayback.skipSetting(prefs.getInt("introSkipSeconds",60));autoplayNext=prefs.getBoolean("autoplayNext",true);nextCountdownSeconds=EpisodePlayback.countdownSetting(prefs.getInt("nextCountdownSeconds",10))
+        buildUI(); loadCached()
     }
     private fun immersive() { window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if(hasFocus) immersive() }
@@ -178,6 +188,14 @@ class MainActivity : Activity() {
         playbackHint=text("",13f,muted).apply{maxLines=2}
         playbackOverlay.addView(playbackHint,LinearLayout.LayoutParams(-1,dp(46)))
         videoFrame.addView(playbackOverlay,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+        seriesAction=box().apply{background=round(panel,10,focusYellow);setPadding(dp(16),dp(12),dp(16),dp(12));visibility=View.GONE;isFocusable=false}
+        seriesActionTitle=text("",18f,focusYellow).apply{maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;setTypeface(null,Typeface.BOLD)}
+        seriesActionText=text("",14f).apply{maxLines=3;ellipsize=android.text.TextUtils.TruncateAt.END}
+        seriesActionProgress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=1000;progressTintList=ColorStateList.valueOf(focusYellow);visibility=View.GONE;isFocusable=false}
+        seriesAction.addView(seriesActionTitle,LinearLayout.LayoutParams(-1,-2))
+        seriesAction.addView(seriesActionText,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
+        seriesAction.addView(seriesActionProgress,LinearLayout.LayoutParams(-1,dp(9)).apply{topMargin=dp(5)})
+        videoFrame.addView(seriesAction,FrameLayout.LayoutParams(dp(320),-2,Gravity.TOP or Gravity.END).apply{topMargin=dp(20);rightMargin=dp(20)})
         title=text("Kein Sender ausgewählt",20f).apply { setTypeface(null,Typeface.BOLD); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }; detail.addView(title,LinearLayout.LayoutParams(-1,dp(40)))
         status=text("Füge Deine IPTV-Quelle unter Einrichtung hinzu.",14f,muted);status.maxLines=3;status.ellipsize=android.text.TextUtils.TruncateAt.END;detail.addView(status,LinearLayout.LayoutParams(-1,dp(56)))
         epgPanel=box().apply{visibility=View.GONE}
@@ -420,7 +438,17 @@ class MainActivity : Activity() {
         val row=box(true);layout.addView(row);row.addView(button("−100 ms"){update(audioDelayMs-100)},LinearLayout.LayoutParams(0,dp(48),1f));row.addView(button("0 ms"){update(0)},LinearLayout.LayoutParams(0,dp(48),1f));row.addView(button("+100 ms"){update(audioDelayMs+100)},LinearLayout.LayoutParams(0,dp(48),1f));update(audioDelayMs)
         TvDialogBuilder().setTitle("Ton-Synchronisation").setView(layout).setPositiveButton("Fertig",null).show()
     }
-    private fun setupDialog(){ TvDialogBuilder().setTitle("IPTV einrichten").setItems(arrayOf("Handy / PC im Heimnetz (QR-Code)","M3U-Link per Fernbedienung","Xtream Codes (direkte API)","Letzter Importstatus","Gespeicherten Link als Xtream-API laden","Gruppenreihenfolge · ${preferredGroup.ifBlank{"Alphabetisch"}}","Netzwerkpuffer · $cacheMs ms","Ton-Synchronisation","Gespeicherte Zugangsdaten anzeigen","EPG-Adresse (XMLTV)")){_,which->when(which){0->webSetup();1->manual(false);2->manual(true);3->TvDialogBuilder().setTitle("Importstatus").setMessage(lastImport).setPositiveButton("OK",null).show();4->{val url=prefs.getString("source",null);if(url!=null&&XtreamAccount.fromLink(url)!=null)importSource(url,true)else manual(true)};5->groupPriorityDialog();6->bufferDialog();7->audioSyncDialog();8->savedCredentialsDialog();9->epgSetupDialog()}}.setNegativeButton("Schließen",null).show() }
+    private fun seriesOptionsDialog(){
+        val options=arrayOf("Nächste Folge automatisch: "+(if(autoplayNext)"Ein" else "Aus"),"Countdown: $nextCountdownSeconds Sekunden","Intro ohne Zeitmarke: "+(if(introSkipSeconds==0)"Kein Sprung" else "$introSkipSeconds Sekunden"))
+        TvDialogBuilder().setTitle("Serien-Wiedergabe").setItems(options){_,which->
+            when(which){
+                0->{autoplayNext=!autoplayNext;prefs.edit().putBoolean("autoplayNext",autoplayNext).apply();seriesOptionsDialog()}
+                1->{val values=EpisodePlayback.countdownChoices;TvDialogBuilder().setTitle("Countdown bis nächste Folge").setSingleChoiceItems(values.map{"$it Sekunden"}.toTypedArray(),values.indexOf(nextCountdownSeconds)){d,i->nextCountdownSeconds=values[i];prefs.edit().putInt("nextCountdownSeconds",nextCountdownSeconds).apply();d.dismiss();seriesOptionsDialog()}.setNegativeButton("Zurück"){_,_->seriesOptionsDialog()}.show()}
+                2->{val values=EpisodePlayback.skipChoices;TvDialogBuilder().setTitle("Intro-Sprung ohne Zeitmarke").setSingleChoiceItems(values.map{if(it==0)"Nur mit Anbieter-Zeitmarke" else "$it Sekunden"}.toTypedArray(),values.indexOf(introSkipSeconds)){d,i->introSkipSeconds=values[i];prefs.edit().putInt("introSkipSeconds",introSkipSeconds).apply();d.dismiss();seriesOptionsDialog()}.setNegativeButton("Zurück"){_,_->seriesOptionsDialog()}.show()}
+            }
+        }.setNegativeButton("Schließen",null).show()
+    }
+    private fun setupDialog(){ TvDialogBuilder().setTitle("IPTV einrichten").setItems(arrayOf("Handy / PC im Heimnetz (QR-Code)","M3U-Link per Fernbedienung","Xtream Codes (direkte API)","Letzter Importstatus","Gespeicherten Link als Xtream-API laden","Gruppenreihenfolge · ${preferredGroup.ifBlank{"Alphabetisch"}}","Netzwerkpuffer · $cacheMs ms","Ton-Synchronisation","Gespeicherte Zugangsdaten anzeigen","EPG-Adresse (XMLTV)","Serien-Wiedergabe")){_,which->when(which){0->webSetup();1->manual(false);2->manual(true);3->TvDialogBuilder().setTitle("Importstatus").setMessage(lastImport).setPositiveButton("OK",null).show();4->{val url=prefs.getString("source",null);if(url!=null&&XtreamAccount.fromLink(url)!=null)importSource(url,true)else manual(true)};5->groupPriorityDialog();6->bufferDialog();7->audioSyncDialog();8->savedCredentialsDialog();9->epgSetupDialog();10->seriesOptionsDialog()}}.setNegativeButton("Schließen",null).show() }
     private fun savedCredentialsDialog(){
         val source=prefs.getString("source",null)
         if(source.isNullOrBlank()){
@@ -539,7 +567,7 @@ class MainActivity : Activity() {
         TvDialogBuilder().setTitle("TV-Programm · ${current?.name.orEmpty()}").setItems(items.map{"${Epg.range(it)}  ${it.title}"}.toTypedArray()){_,p->val item=items[p];TvDialogBuilder().setTitle(item.title).setMessage(Epg.range(item)+"\n\n"+item.description.ifBlank{"Keine Beschreibung verfügbar"}).setPositiveButton("OK",null).show()}.setNegativeButton("Zurück",null).show()
     }
     private fun stopForBrowse(){
-        userStop=true;retry?.let{ui.removeCallbacks(it)};retry=null;player?.stop();current=null;epgToken++;renderEpg()
+        userStop=true;playbackGeneration++;clearSeriesAction();retry?.let{ui.removeCallbacks(it)};retry=null;player?.stop();current=null;epgToken++;renderEpg()
     }
     private fun enterEpisodes(series:Channel,items:List<Channel>){
         returnGroup=groupIndex;returnSearch=search;returnActiveSearch=activeSearch;returnPosition=channels.selectedItemPosition.coerceAtLeast(0)
@@ -560,8 +588,112 @@ class MainActivity : Activity() {
         loading=true;status.text="Folgen werden geladen…";Toast.makeText(this,"Folgen werden geladen…",Toast.LENGTH_SHORT).show()
         worker.execute{try{val items=XtreamClient.episodes(account,series);ui.post{if(!isDestroyed){loading=false;if(active&&section==MediaKind.SERIES)enterEpisodes(series,items)}}}catch(e:Exception){ui.post{if(!isDestroyed){loading=false;status.text=PlaylistLoader.explain(e);if(active)TvDialogBuilder().setTitle("Folgen nicht verfügbar").setMessage(PlaylistLoader.explain(e)).setPositiveButton("OK",null).show()}}}}
     }
-    private fun ensurePlayer():MediaPlayer{player?.let{return it}; val l=LibVLC(this,arrayListOf("--network-caching=$cacheMs","--no-video-title-show"));lib=l;val p=MediaPlayer(l);player=p;p.attachViews(video,null,false,false);p.setEventListener{event->ui.post{if(!active||player!==p||userStop)return@post;when(event.type){MediaPlayer.Event.Playing->{vodPaused=false;applyAudioDelay(audioDelayMs,false);status.text="${current?.kind?.label ?: ""} · Wiedergabe";attempts=0};MediaPlayer.Event.Paused->{vodPaused=true;status.text="Pausiert"};MediaPlayer.Event.Buffering->status.text="Puffert…";MediaPlayer.Event.EncounteredError->scheduleRetry();MediaPlayer.Event.EndReached->{if(current?.kind==MediaKind.LIVE)scheduleRetry()else {status.text="Wiedergabe beendet";userStop=true;pendingSeek=null;showPlaybackOverlay("Wiedergabe beendet · Zurück zur Übersicht")}};else->Unit}}};return p }
-    private fun play(ch:Channel, reset:Boolean=true){if(!active)return;if(ch.seriesId.isNotBlank()){openSeries(ch);return};retry?.let{ui.removeCallbacks(it)};retry=null;current=ch;if(ch.kind==MediaKind.LIVE)loadEpg(ch)else{epgToken++;renderEpg()};pendingSeek=null;lastSeekAt=0L;vodPaused=false;hidePlaybackOverlay();audioDelayMs=prefs.getInt(audioKey(ch),0);userStop=false;if(reset)attempts=0;title.text=ch.name;status.text="Verbindung wird aufgebaut…";try{val p=ensurePlayer();p.stop();val m=Media(lib!!,Uri.parse(ch.url));m.setHWDecoderEnabled(true,false);m.addOption(":network-caching=$cacheMs");p.media=m;m.release();p.play()}catch(_:Exception){scheduleRetry()}}
+    private fun ensurePlayer():MediaPlayer{
+        player?.let{return it}
+        val l=LibVLC(this,arrayListOf("--network-caching=$cacheMs","--no-video-title-show"));lib=l
+        val p=MediaPlayer(l);player=p;p.attachViews(video,null,false,false);return p
+    }
+    private fun play(ch:Channel, reset:Boolean=true){
+        if(!active)return
+        if(ch.seriesId.isNotBlank()){openSeries(ch);return}
+        retry?.let{ui.removeCallbacks(it)};retry=null
+        val generation=++playbackGeneration
+        clearSeriesAction();introUsed=false;lastSeriesTime=0L;lastSeriesDuration=0L
+        current=ch;if(ch.kind==MediaKind.LIVE)loadEpg(ch)else{epgToken++;renderEpg()}
+        pendingSeek=null;lastSeekAt=0L;vodPaused=false;hidePlaybackOverlay()
+        audioDelayMs=prefs.getInt(audioKey(ch),0);userStop=false;if(reset)attempts=0
+        title.text=ch.name;status.text="Verbindung wird aufgebaut…"
+        try{
+            val p=ensurePlayer();p.stop()
+            val m=Media(lib!!,Uri.parse(ch.url));m.setHWDecoderEnabled(true,false);m.addOption(":network-caching=$cacheMs");p.media=m;m.release()
+            p.setEventListener{event->
+                if(event.type==MediaPlayer.Event.Playing||event.type==MediaPlayer.Event.Paused||event.type==MediaPlayer.Event.Buffering||event.type==MediaPlayer.Event.EncounteredError||event.type==MediaPlayer.Event.EndReached)
+                    ui.post{
+                        if(!active||player!==p||generation!=playbackGeneration||userStop)return@post
+                        when(event.type){
+                            MediaPlayer.Event.Playing->{vodPaused=false;applyAudioDelay(audioDelayMs,false);status.text="${current?.kind?.label ?: ""} · Wiedergabe";attempts=0}
+                            MediaPlayer.Event.Paused->{vodPaused=true;status.text="Pausiert"}
+                            MediaPlayer.Event.Buffering->status.text="Puffert…"
+                            MediaPlayer.Event.EncounteredError->scheduleRetry()
+                            MediaPlayer.Event.EndReached->if(current?.kind==MediaKind.LIVE)scheduleRetry()else finishVod()
+                            else->Unit
+                        }
+                    }
+            }
+            p.play()
+            if(full&&isSeriesEpisode())startSeriesTicker()
+        }catch(_:Exception){scheduleRetry()}
+    }
+    private fun isSeriesEpisode()=current?.let{it.kind==MediaKind.SERIES&&it.seriesId.isBlank()}==true
+    private fun clearSeriesAction(){
+        ui.removeCallbacks(seriesTicker);nextEpisode=null;nextDeadline=null;seriesAction.visibility=View.GONE
+    }
+    private fun startSeriesTicker(){ui.removeCallbacks(seriesTicker);if(active&&full&&isSeriesEpisode())ui.post(seriesTicker)}
+    private fun renderNext(){
+        val next=nextEpisode?:return
+        // Never start unattended while a dialog or another window owns the focus.
+        if(!hasWindowFocus())nextDeadline=null
+        val deadline=nextDeadline
+        val remaining=deadline?.let{EpisodePlayback.secondsRemaining(it,SystemClock.elapsedRealtime())}
+        if(remaining==0L){startNextEpisode();return}
+        seriesActionTitle.text=if(remaining!=null)"Nächste Folge in $remaining s" else "Nächste Folge"
+        seriesActionText.text=next.name+"\nOK: jetzt starten · Zurück: abbrechen"
+        seriesActionProgress.visibility=if(remaining!=null)View.VISIBLE else View.GONE
+        seriesActionProgress.progress=if(remaining!=null)(remaining*1000/nextCountdownSeconds).toInt().coerceIn(0,1000)else 0
+        seriesAction.visibility=View.VISIBLE
+    }
+    private fun updateSeriesAction(){
+        if(nextEpisode!=null){renderNext();return}
+        val p=player?:return
+        val ch=current?:return
+        if(userStop){seriesAction.visibility=View.GONE;return}
+        val position=try{p.time}catch(_:Exception){-1L}
+        val length=try{p.length}catch(_:Exception){-1L}
+        if(position>=0)lastSeriesTime=position
+        if(length>0)lastSeriesDuration=length
+        val target=if(!introUsed&&!vodPaused&&p.isPlaying&&p.isSeekable)EpisodePlayback.introTarget(ch,position,length,introSkipSeconds)else null
+        if(target==null){seriesAction.visibility=View.GONE;return}
+        val marked=EpisodePlayback.usesIntroMark(ch,length)
+        seriesActionTitle.text=if(marked)"OK: Intro überspringen" else "OK: Intro +${(target-position)/1000} s"
+        seriesActionText.text=if(marked)"Zur Intro-Endmarke springen" else "Manueller Sprung · Zurück: Übersicht"
+        seriesActionProgress.visibility=View.GONE;seriesAction.visibility=View.VISIBLE
+    }
+    private fun skipIntro(){
+        val p=player?:return
+        val ch=current?:return
+        val pos=p.time;val target=EpisodePlayback.introTarget(ch,pos,p.length,introSkipSeconds)?:return
+        if(!p.isSeekable||introUsed||userStop)return
+        try{
+            if(p.setTime(target,false)<0){showPlaybackOverlay("Intro-Sprung wird vom Stream nicht unterstützt.");return}
+            introUsed=true;seriesAction.visibility=View.GONE;pendingSeek=target;lastSeekAt=SystemClock.elapsedRealtime();showPlaybackOverlay("Intro übersprungen")
+        }catch(_:Exception){showPlaybackOverlay("Intro-Sprung fehlgeschlagen.")}
+    }
+    private fun finishVod(){
+        val ch=current?:return
+        status.text="Wiedergabe beendet";userStop=true;pendingSeek=null
+        retry?.let{ui.removeCallbacks(it)};retry=null
+        val next=if(full&&episodeSeries!=null)EpisodePlayback.next(episodes,ch)else null
+        if(next!=null){
+            hidePlaybackOverlay();nextEpisode=next
+            val p=player
+            val endPosition=maxOf(lastSeriesTime,try{p?.time?:0L}catch(_:Exception){0L})
+            val length=lastSeriesDuration.takeIf{it>0}?:try{p?.length?:0L}catch(_:Exception){0L}
+            nextDeadline=if(autoplayNext&&hasWindowFocus()&&EpisodePlayback.completedNormally(endPosition,length))SystemClock.elapsedRealtime()+nextCountdownSeconds*1000L else null
+            startSeriesTicker();renderNext()
+        }else{ui.removeCallbacks(seriesTicker);seriesAction.visibility=View.GONE;showPlaybackOverlay("Wiedergabe beendet · Zurück zur Übersicht")}
+    }
+    private fun startNextEpisode(){
+        val next=nextEpisode?:return
+        if(!active||!full||episodeSeries==null)return
+        clearSeriesAction()
+        // Preserve "Alle Folgen"; otherwise move to the next season when crossing a boundary.
+        if(groupIndex!=0&&groupNames.getOrNull(groupIndex)!=next.group){
+            groupIndex=groupNames.indexOf(next.group).coerceAtLeast(0)
+            refreshGroupLabels();groups.setSelection(groupIndex);showGroup()
+        }
+        episodePosition=shown.indexOfFirst{it.url==next.url}.coerceAtLeast(0)
+        play(next);showPlaybackOverlay("Nächste Folge: ${next.name}")
+    }
     private fun scheduleRetry(){if(retry!=null||!active||userStop)return;val ch=current?:return;if(attempts>=3){status.text="Stream nicht erreichbar. Sender erneut wählen.";userStop=true;return};attempts++;status.text="Verbindung unterbrochen · Versuch $attempts/3";retry=Runnable{retry=null;if(current==ch&&active)play(ch,false)};ui.postDelayed(retry!!,attempts*1500L)}
     private fun isVod():Boolean=current?.let{it.kind!=MediaKind.LIVE&&it.seriesId.isBlank()}==true
     private fun hidePlaybackOverlay(){
@@ -624,24 +756,34 @@ class MainActivity : Activity() {
         root.setPadding(if(full)0 else dp(30),if(full)0 else dp(16),if(full)0 else dp(30),if(full)0 else dp(16))
         detail.setPadding(if(full)0 else dp(10),if(full)0 else dp(8),0,0)
         if(!full){
-            hidePlaybackOverlay()
+            hidePlaybackOverlay();clearSeriesAction()
             if(cardsMode())stopForBrowse()
             applyBrowseLayout()
             channels.requestFocus()
             if(cardsMode()&&shown.isNotEmpty()){channels.setSelection(resumePosition.coerceIn(0,shown.lastIndex));scheduleCardWork()}
-        }else{applyBrowseLayout();if(isVod())showPlaybackOverlay()}
+        }else{applyBrowseLayout();if(isVod())showPlaybackOverlay();if(isSeriesEpisode())startSeriesTicker()}
         renderEpg();immersive()
     }
     override fun dispatchKeyEvent(event:KeyEvent):Boolean{
         val key=event.keyCode
         if(event.action==KeyEvent.ACTION_UP&&fullKeys.remove(key))return true
         if(full&&event.action==KeyEvent.ACTION_DOWN){
+            if(nextEpisode!=null){
+                val handled=when(key){
+                    KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_MEDIA_PLAY->{if(event.repeatCount==0)startNextEpisode();true}
+                    KeyEvent.KEYCODE_BACK->{if(event.repeatCount==0)toggleFull();true}
+                    KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE->true
+                    else->false
+                }
+                if(handled){fullKeys.add(key);return true}
+            }
             val handled=if(isVod())when(key){
                 KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_MEDIA_REWIND->{seekVod(-1,event.repeatCount);true}
                 KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD->{seekVod(1,event.repeatCount);true}
                 KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE->{if(event.repeatCount==0)pauseVod();true}
                 KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_MENU->{if(event.repeatCount==0)audioSyncDialog();true}
-                KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_BACK->{if(event.repeatCount==0)toggleFull();true}
+                KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER->{if(event.repeatCount==0){if(isSeriesEpisode()&&seriesAction.visibility==View.VISIBLE)skipIntro()else toggleFull()};true}
+                KeyEvent.KEYCODE_BACK->{if(event.repeatCount==0)toggleFull();true}
                 else->false
             }else when(key){
                 KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_MENU->{if(event.repeatCount==0)audioSyncDialog();true}
@@ -655,6 +797,6 @@ class MainActivity : Activity() {
     }
     @Deprecated("Deprecated in Android") override fun onBackPressed(){if(full)toggleFull()else if(episodeSeries!=null)leaveEpisodes()else super.onBackPressed()}
     override fun onStart(){super.onStart();active=true;ui.post(epgTicker);current?.let{play(it)};scheduleCardWork()}
-    override fun onStop(){active=false;cardWork?.let{ui.removeCallbacks(it)};cardWork=null;ui.removeCallbacks(epgTicker);hidePlaybackOverlay();fullKeys.clear();server?.close();server=null;retry?.let{ui.removeCallbacks(it)};retry=null;userStop=true;player?.stop();super.onStop()}
+    override fun onStop(){active=false;if(nextEpisode!=null&&full)toggleFull();clearSeriesAction();playbackGeneration++;cardWork?.let{ui.removeCallbacks(it)};cardWork=null;ui.removeCallbacks(epgTicker);hidePlaybackOverlay();fullKeys.clear();server?.close();server=null;retry?.let{ui.removeCallbacks(it)};retry=null;userStop=true;player?.stop();super.onStop()}
     override fun onDestroy(){player?.detachViews();player?.release();lib?.release();player=null;lib=null;worker.shutdownNow();epgWorker.shutdownNow();artWorker.shutdownNow();cardInfoWorker.shutdownNow();artCache.evictAll();infoCache.evictAll();ui.removeCallbacksAndMessages(null);super.onDestroy()}
 }

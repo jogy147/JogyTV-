@@ -1,10 +1,10 @@
-# JogyTV · 0.2.0
+# JogyTV · 0.2.1
 
 Schlanker IPTV-Client für Google TV / Android TV. Eigenständiges, natives Layout ohne WebView im TV-Player. Video spielt direkt über eine einzige LibVLC-Instanz mit Hardwaredecoder. Keine mitgelieferten IPTV-Quellen, kein Konto, keine Werbung.
 
 ## Download und Entwicklungsstand
 
-Aktuell: **0.2.0**. Der offizielle Quellcode und die Anleitung liegen in diesem Repository.
+Aktuell: **0.2.1**. Der offizielle Quellcode und die Anleitung liegen in diesem Repository.
 
 - [Android-Builds und Testergebnisse](https://github.com/jogy147/JogyTV-/actions)
 - [Build- und Teststatus](BUILD-STATUS.md)
@@ -43,6 +43,7 @@ Der lokale Einrichtungsserver ist nur während des Dialogs aktiv, maximal zehn M
 - Erneut OK auf demselben Sender oder Vollbild-Schaltfläche: Vollbild.
 - Live-TV im Vollbild: OK/Zurück öffnet Übersicht, Hoch/Runter wechselt Sender, Rechts öffnet Ton-Sync.
 - Filme und Serienfolgen im Vollbild: Links/Rechts springt 10 Sekunden zurück/vor, gedrückt halten beschleunigt (30 Sekunden pro Sprung nach mehreren Wiederholungen). Unten pausiert bzw. setzt fort, oben öffnet Ton-Sync. OK/Zurück öffnet Übersicht. Die Zeitleiste zeigt Position und Dauer, sofern vom Stream geliefert. Spulen setzt einen seekbaren Stream voraus.
+- Serien-Wiedergabe: Im Vollbild erscheint während des Intros (wenn gültige Anbieter-Zeitmarken vorliegen) eine OK-Aufforderung. Ohne Zeitmarken wird in den ersten vier Minuten ein manueller, einstellbarer Sprung angezeigt (Standard 60 s). Nur auf OK, niemals automatisch. Zurück führt immer zur Übersicht. Nach dem normalen Ende einer Xtream-Folge startet die nächste verfügbare Folge nach 10 s, auch beim Staffelwechsel; OK startet sofort, Zurück bricht ab. Bei unbekannter Dauer oder vorzeitigem Ende ist der Start der nächsten Folge nur manuell möglich. Einrichtung → Serien-Wiedergabe: Auto-Folge, Countdown und Intro-Sprung. Bei unstrukturierten M3U-Einträgen kein automatischer Wechsel zu einer möglicherweise fremden Serie.
 - Einrichtung → Gespeicherte Zugangsdaten anzeigen: gespeicherte Quelle, Xtream-Server/Benutzername sofern erkennbar, Passwort und vollständiger Link erst auf Wunsch. Der Dialog ist gegen Bildschirmaufnahmen geschützt.
 - Favorit-Schaltfläche oder langes OK auf einem Listeneintrag: Favorit wechseln.
 - Suche oben: Live-TV, Filme oder Serien auswählen, Titel eingeben, mit Suchen oder Tastatur-Suchtaste bestätigen. Die Suche umfasst alle Gruppen im gewählten Bereich.
@@ -58,6 +59,8 @@ Android Studio oder JDK 17/21, Android SDK 35, Gradle 8.9, Internetzugang zu Goo
 Für ADB-Installation zunächst Entwickleroptionen und Wireless Debugging des Sticks aktivieren, dann entsprechend den am Stick gezeigten Pairing-/Verbindungsadressen `adb pair HOST:PORT` und `adb connect HOST:PORT`. `adb install -r app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk` (ABI ggf. ändern).
 
 ## Umfang / Grenzen
+
+0.2.1: Intro überspringen, einstellbarer Countdown zur nächsten Folge, Staffelübergang und Abbruch.
 
 0.2.0: Bildkarten für Filme, Serien und Folgen, bedarfsweises Laden sichtbarer Inhalte, vollständige Info und direkter Vollbildstart.
 

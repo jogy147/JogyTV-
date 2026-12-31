@@ -38,7 +38,7 @@ internal object XtreamClient {
         repeat(5) {
             val conn=target.openConnection() as HttpURLConnection
             conn.connectTimeout=if(short)5000 else 20_000;conn.readTimeout=if(short)8000 else 60_000;conn.instanceFollowRedirects=false
-            conn.setRequestProperty("User-Agent","JogyTV/0.2.0 (Android; LibVLC)");conn.setRequestProperty("Accept","application/json");conn.setRequestProperty("Accept-Encoding","gzip")
+            conn.setRequestProperty("User-Agent","JogyTV/0.2.1 (Android; LibVLC)");conn.setRequestProperty("Accept","application/json");conn.setRequestProperty("Accept-Encoding","gzip")
             try {
                 val code=conn.responseCode
                 if(code in listOf(301,302,303,307,308)) {
@@ -102,6 +102,13 @@ internal object XtreamClient {
         if(result.isEmpty())throw PlaylistFailure("Xtream-API: Konto liefert keine Einträge.")
         return ParsedPlaylist(result,rejected)
     }
+    private fun introRange(row:JsonObject?):IntroRange? {
+        if(row==null)return null
+        fun range(start:String,end:String,ms:Boolean=false)=EpisodePlayback.range(EpisodePlayback.timeValue(start,ms),EpisodePlayback.timeValue(end,ms))
+        return range(row.str("intro_start_ms"),row.str("intro_end_ms"),true)
+            ?:range(row.str("intro_start"),row.str("intro_end"))
+            ?:row.obj("intro")?.let{range(it.str("start_ms"),it.str("end_ms"),true)?:range(it.str("start"),it.str("end"))}
+    }
     fun episodes(account:XtreamAccount, series:Channel):List<Channel> {
         val response=root(account,"get_series_info","series_id" to series.seriesId)
         val episodes=response.get("episodes") ?: throw PlaylistFailure("Xtream-API: keine Folgen verfügbar.")
@@ -115,7 +122,8 @@ internal object XtreamClient {
                 val image=info?.str("movie_image").orEmpty().ifBlank{info?.str("cover_big").orEmpty()}.ifBlank{e.str("movie_image")}
                 val data=info?.let{metadata(it)}?:CardMetadata();val fallback=metadata(e)
                 val plot=data.description.ifBlank{fallback.description}
-                result.add(Channel(title,account.stream("series",id,extension(e.str("container_extension"))),"Staffel $season",kind=MediaKind.SERIES,image=image,description=plot,meta=data.meta.ifBlank{fallback.meta}))
+                val intro=introRange(info)?:introRange(e)
+                result.add(Channel(title,account.stream("series",id,extension(e.str("container_extension"))),"Staffel $season",kind=MediaKind.SERIES,image=image,description=plot,meta=data.meta.ifBlank{fallback.meta},episodeSeason=season.toIntOrNull()?:-1,episodeNumber=number.toIntOrNull()?:-1,introStartMs=intro?.start?:-1L,introEndMs=intro?.end?:-1L))
             }
         }
         if(result.isEmpty())throw PlaylistFailure("Xtream-API: keine Folgen verfügbar.")

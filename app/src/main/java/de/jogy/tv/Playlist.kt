@@ -7,7 +7,7 @@ import java.net.URLEncoder
 import java.util.Locale
 
 internal enum class MediaKind(val label: String) { LIVE("Live-TV"), MOVIE("Filme"), SERIES("Serien") }
-internal data class Channel(val name: String, val url: String, val group: String, val epgId: String = "", val kind: MediaKind = MediaKind.LIVE, val seriesId: String = "", val image: String = "", val description: String = "", val meta:String = "")
+internal data class Channel(val name: String, val url: String, val group: String, val epgId: String = "", val kind: MediaKind = MediaKind.LIVE, val seriesId: String = "", val image: String = "", val description: String = "", val meta:String = "", val episodeSeason:Int = -1, val episodeNumber:Int = -1, val introStartMs:Long = -1L, val introEndMs:Long = -1L)
 internal data class ParsedPlaylist(val channels: List<Channel>, val rejected: Int, val base: String? = null, val epgUrl: String? = null)
 internal object Playlist {
     private val attr = Regex("([\\w-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s,]+))")
